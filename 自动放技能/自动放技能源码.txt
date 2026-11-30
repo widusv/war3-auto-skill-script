@@ -1196,6 +1196,7 @@ function zzAIC_PickHeal takes unit caster, real rng, integer selfok returns unit
     local real bestScore = -1000000.0
     local real pct
     local real sc
+    local real missing
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FA)
@@ -1206,11 +1207,16 @@ function zzAIC_PickHeal takes unit caster, real rng, integer selfok returns unit
         if (t != caster) or (selfok == 1) then
             set pct = zzAIC_HpPct(t)
             if pct < 0.90 then
-                set sc = 100.0 - pct * 100.0
-                if IsUnitType(t, UNIT_TYPE_HERO) then
-                    set sc = sc + 120.0
+                set missing = GetUnitState(t, UNIT_STATE_MAX_LIFE) - GetUnitState(t, UNIT_STATE_LIFE)
+                set sc = (100.0 - pct * 100.0) * 1.5
+                if missing > 600.0 then
+                    set missing = 600.0
                 endif
-                set sc = sc + I2R(GetUnitLevel(t)) * 30.0
+                set sc = sc + missing * 0.025
+                if IsUnitType(t, UNIT_TYPE_HERO) then
+                    set sc = sc + 25.0
+                endif
+                set sc = sc + I2R(GetUnitLevel(t)) * 2.0
                 if sc > bestScore then
                     set bestScore = sc
                     set best = t
@@ -1921,6 +1927,12 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         set mc = 2
         if zzAIC_AbilCost[i] > 100 then
             set mc = 3
+        endif
+        // Repeated ground damage pays off better against denser groups.
+        if (zzAIC_AbilOrder[i] == "blizzard") or (zzAIC_AbilOrder[i] == "monsoon") then
+            if mc < 3 then
+                set mc = 3
+            endif
         endif
         if not skip then
             if zzAIC_FindAoe(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i], mc, nff, maxd, zzAIC_AbilStruct[i]) then
