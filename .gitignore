@@ -1,0 +1,56 @@
+# This workspace also contains a full game installation and private working data.
+# Track only the maintained mod source and user-facing scripts below.
+/*
+!/.gitignore
+!/README.md
+!/_aicast/
+!/自动放技能/
+
+# Default-deny contents of source directory; re-include maintained files only.
+/_aicast/*
+!/_aicast/交接说明.md
+!/_aicast/zz_globals.j
+!/_aicast/zz_lib.j
+!/_aicast/build_patch.py
+!/_aicast/camp_custom.json
+!/_aicast/abilities.json
+!/_aicast/common.j
+!/_aicast/apply_patch.py
+!/_aicast/compact_mpq.py
+!/_aicast/mpq_patch.py
+!/_aicast/sync_share.py
+!/_aicast/gen_source_doc.py
+!/_aicast/jass_check.py
+!/_aicast/jass_ident_check.py
+!/_aicast/jass_arity_check.py
+!/_aicast/jass_forward_check.py
+!/_aicast/jass_var_check.py
+!/_aicast/camp5_extract.py
+!/_aicast/camp5_scan.py
+!/_aicast/camp5_pick.py
+!/_aicast/camp5_diff.py
+!/_aicast/camp5_triage.py
+!/_aicast/camp5_c_list.py
+!/_aicast/camp5_merge.py
+!/_aicast/自动放技能源码.txt
+
+# Never publish extracted game data, original/patched Blizzard.j, maps, or MPQ archives.
+/_aicast/AbilityData.slk
+/_aicast/AbilityData.slk.json
+/_aicast/Blizzard_*.j
+/_aicast/Blizzard_patched.j
+/_aicast/*.mpq
+/_aicast/camp/
+/_aicast/camp2/
+/_aicast/camp3/
+/_aicast/camp4/
+/_aicast/camp5/
+
+# User package source files only; exclude packaged Blizzard.j and original MPQ backups.
+/自动放技能/*
+!/自动放技能/README.txt
+!/自动放技能/patch.ps1
+!/自动放技能/安装.bat
+!/自动放技能/卸载.bat
+!/自动放技能/自动放技能源码.txt
+!/SNAPSHOT.md
