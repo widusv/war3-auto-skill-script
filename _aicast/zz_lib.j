@@ -414,7 +414,7 @@ function zzAIC_PickInvisAlly takes unit caster, real rng, integer selfok returns
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if (t != caster) or (selfok == 1) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
+        if ((t != caster) or (selfok == 1)) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
             if GetUnitAbilityLevel(t, 'Binv') <= 0 then
                 set ok = false
                 if IsUnitType(t, UNIT_TYPE_HERO) then
@@ -1099,7 +1099,7 @@ function zzAIC_PickShellAlly takes unit caster, real rng, integer selfok returns
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if (t != caster) or (selfok == 1) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
+        if ((t != caster) or (selfok == 1)) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
             set ok = true
             set pos = 0
             if GetUnitAbilityLevel(t, 'Bams') > 0 then
@@ -1194,7 +1194,7 @@ function zzAIC_PickBuffAlly takes unit caster, real rng, integer buff1, integer 
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if (t != caster) or (selfok == 1) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
+        if ((t != caster) or (selfok == 1)) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
             if not zzAIC_HasBuff(t, buff1, buff2, buff3) then
                 if zzAIC_HpPct(t) >= 0.30 then
                     set sc = 0.0
@@ -1536,7 +1536,7 @@ function zzAIC_PickFrenzyAlly takes unit caster, real rng, integer buff1, intege
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if (t != caster) or (selfok == 1) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
+        if ((t != caster) or (selfok == 1)) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
             if not zzAIC_HasBuff(t, buff1, buff2, buff3) then
                 if zzAIC_HpPct(t) >= 0.30 then
                     if IsUnitType(t, UNIT_TYPE_HERO) or (GetUnitState(t, UNIT_STATE_MAX_LIFE) >= 500.0) then
