@@ -901,6 +901,7 @@ function zzAIC_PickStunTarget takes unit caster, real rng returns unit
     local unit hero = null
     local unit big = null
     local real bestHp = -1.0
+    local real now = TimerGetElapsed(zzAIC_Clock)
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
@@ -908,14 +909,16 @@ function zzAIC_PickStunTarget takes unit caster, real rng returns unit
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if IsUnitType(t, UNIT_TYPE_HERO) then
-            if hero == null then
-                set hero = t
-            endif
-        else
-            if GetUnitState(t, UNIT_STATE_MAX_LIFE) > bestHp then
-                set bestHp = GetUnitState(t, UNIT_STATE_MAX_LIFE)
-                set big = t
+        if zzAIC_Expired(t, now) then
+            if IsUnitType(t, UNIT_TYPE_HERO) then
+                if hero == null then
+                    set hero = t
+                endif
+            else
+                if GetUnitState(t, UNIT_STATE_MAX_LIFE) > bestHp then
+                    set bestHp = GetUnitState(t, UNIT_STATE_MAX_LIFE)
+                    set big = t
+                endif
             endif
         endif
     endloop
@@ -1001,6 +1004,7 @@ function zzAIC_PickNovaTarget takes unit caster, real rng returns unit
     local unit big = null
     local real bestHp = -1.0
     local real sc
+    local real now = TimerGetElapsed(zzAIC_Clock)
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
@@ -1008,20 +1012,22 @@ function zzAIC_PickNovaTarget takes unit caster, real rng returns unit
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if IsUnitType(t, UNIT_TYPE_HERO) then
-            if hero == null then
-                set hero = t
-            endif
-        else
-            if GetUnitLevel(t) >= 2 then
-                set sc = I2R(GetUnitLevel(t)) * 1000000.0
-                if zzAIC_HpPct(t) < 0.999 then
-                    set sc = sc + 500000.0
+        if zzAIC_Expired(t, now) then
+            if IsUnitType(t, UNIT_TYPE_HERO) then
+                if hero == null then
+                    set hero = t
                 endif
-                set sc = sc - GetUnitState(t, UNIT_STATE_LIFE) * 0.01
-                if sc > bestHp then
-                    set bestHp = sc
-                    set big = t
+            else
+                if GetUnitLevel(t) >= 2 then
+                    set sc = I2R(GetUnitLevel(t)) * 1000000.0
+                    if zzAIC_HpPct(t) < 0.999 then
+                        set sc = sc + 500000.0
+                    endif
+                    set sc = sc - GetUnitState(t, UNIT_STATE_LIFE) * 0.01
+                    if sc > bestHp then
+                        set bestHp = sc
+                        set big = t
+                    endif
                 endif
             endif
         endif
@@ -1768,7 +1774,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             endif
         endif
         set mc = 2
-        if zzAIC_AbilCost[i] > 100 then
+        if zzAIC_AbilCost[i] >= 100 then
             set mc = 3
         endif
         // Repeated ground damage pays off better against denser groups.
