@@ -62,6 +62,21 @@
     integer            zzAIC_RateEnum                    = 0
     integer            zzAIC_RateScan                    = 0
     integer            zzAIC_RateNoTarget                = 0
+    // Interval diagnostics, snapped every five seconds.
+    integer            zzAIC_StatProcess                        = 0
+    integer            zzAIC_RateProcess                        = 0
+    integer            zzAIC_StatTry                            = 0
+    integer            zzAIC_RateTry                            = 0
+    integer            zzAIC_StatMiss                           = 0
+    integer            zzAIC_RateMiss                           = 0
+    integer            zzAIC_StatDispel                         = 0
+    integer            zzAIC_RateDispel                         = 0
+    integer            zzAIC_StatDevour                         = 0
+    integer            zzAIC_RateDevour                         = 0
+    integer            zzAIC_LastProcess                  = 0
+    real               zzAIC_StatWindow                   = 0.00
+    integer array      zzAIC_StatAoe
+    integer array      zzAIC_LastAoe
     // Exact-query cache, reset for every unit processing call.
     integer            zzAIC_NearCount                   = 0
     real array         zzAIC_NearRadius

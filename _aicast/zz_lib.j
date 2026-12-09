@@ -231,6 +231,7 @@ function zzAIC_ScanDevour takes player p, real x, real y, real r returns nothing
     set zzAIC_DevAllyBuffs = 0
     set zzAIC_DevAllyDebuffs = 0
     call GroupClear(g)
+    set zzAIC_StatDevour = zzAIC_StatDevour + 1
     set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, null)
     loop
@@ -291,6 +292,7 @@ function zzAIC_CountEatableSummons takes player p, real x, real y, real r return
     local integer n = 0
     set zzAIC_Player = p
     call GroupClear(g)
+    set zzAIC_StatDevour = zzAIC_StatDevour + 1
     set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, null)
     loop
@@ -322,6 +324,7 @@ function zzAIC_PickDevourPoint takes unit caster, real rng, real area returns bo
     set zzAIC_Player = GetOwningPlayer(caster)
     set emergency = zzAIC_HpPct(caster) < 0.30
     call GroupClear(g)
+    set zzAIC_StatDevour = zzAIC_StatDevour + 1
     set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
@@ -342,6 +345,7 @@ function zzAIC_PickDevourPoint takes unit caster, real rng, real area returns bo
     endif
     set bn = 0
     call GroupClear(g)
+    set zzAIC_StatDevour = zzAIC_StatDevour + 1
     set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
@@ -754,6 +758,7 @@ function zzAIC_ScoreDispel takes player p, real x, real y, real r returns intege
     local integer nd
     set zzAIC_DispelRisk = 0
     call GroupClear(g)
+    set zzAIC_StatDispel = zzAIC_StatDispel + 1
     set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, null)
     loop
@@ -794,6 +799,7 @@ function zzAIC_PickDispelPoint takes unit caster, real rng, real area returns bo
     local integer sc
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatDispel = zzAIC_StatDispel + 1
     set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, null)
     loop
@@ -1904,6 +1910,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
     elseif role == 1 then
         set zzAIC_EnumGround = zzAIC_AbilGroundOnly[i]
         if zzAIC_AbilOrder[i] == "silence" then
+            set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
             if zzAIC_PickSilencePoint(u, zzAIC_AbilRange[i]) then
                 if zzAIC_DoPoint(u, i, zzAIC_TargetX, zzAIC_TargetY) then
                     set res = 1
@@ -1912,6 +1919,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
                 endif
             endif
         elseif zzAIC_AbilDispel[i] == 1 then
+            set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
             if zzAIC_PickDispelPoint(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i]) then
                 if zzAIC_DoPoint(u, i, zzAIC_TargetX, zzAIC_TargetY) then
                     set res = 1
@@ -1924,6 +1932,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
                 set zzAIC_SkipImmune = 0
                 return 0
             endif
+            set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
             if zzAIC_FindAoe(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i], 3, 0, zzAIC_AbilRange[i], 0) then
                 if zzAIC_DoPoint(u, i, zzAIC_TargetX, zzAIC_TargetY) then
                     set res = 1
@@ -1932,6 +1941,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
                 endif
             endif
         elseif zzAIC_AbilCloud[i] == 1 then
+            set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
             if zzAIC_PickCloudPoint(u, zzAIC_AbilRange[i]) then
                 if zzAIC_DoPoint(u, i, zzAIC_TargetX, zzAIC_TargetY) then
                     set res = 1
@@ -1940,6 +1950,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
                 endif
             endif
         elseif zzAIC_AbilDevour[i] == 1 then
+            set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
             if zzAIC_PickDevourPoint(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i]) then
                 if zzAIC_DoPoint(u, i, zzAIC_TargetX, zzAIC_TargetY) then
                     set res = 1
@@ -1978,6 +1989,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             endif
         endif
         if not skip then
+            set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
             if zzAIC_FindAoe(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i], mc, nff, maxd, zzAIC_AbilStruct[i]) then
                 if zzAIC_DelayCast(u, i, now) then
                     set res = 2
@@ -2188,6 +2200,7 @@ endfunction
 
 function zzAIC_NoTarget takes integer id, integer i, real now returns nothing
     local real wait = 1.5
+    set zzAIC_StatMiss = zzAIC_StatMiss + 1
     if zzAIC_AbilOrder[i] == "sleep" then
         return
     endif
@@ -2252,6 +2265,7 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
     local integer res
     local integer en
     local real pen
+    set zzAIC_StatTry = zzAIC_StatTry + 1
     if zzAIC_Online and (zzAIC_DryRun == false) then
         return false
     endif
@@ -2441,6 +2455,8 @@ function zzAIC_ProcessUnit takes unit u returns nothing
     local real dx
     local real dy
     local real floorv
+    set zzAIC_StatProcess = zzAIC_StatProcess + 1
+    set zzAIC_LastProcess = zzAIC_LastProcess + 1
     if GetWidgetLife(u) < 0.405 then
         return
     endif
@@ -2592,18 +2608,37 @@ endfunction
 function zzAIC_Main takes nothing returns nothing
     local integer p = 0
     local integer n = 0
+    local integer i = 0
     local real now = TimerGetElapsed(zzAIC_Clock)
     local unit u
+    set zzAIC_LastProcess = 0
     if now - zzAIC_StatTime > 5.00 then
-        set zzAIC_RateFilter = (zzAIC_StatFilter - zzAIC_StatPrevF) / 5
-        set zzAIC_RateEval = (zzAIC_StatEval - zzAIC_StatPrevE) / 5
-        set zzAIC_RateCast = (zzAIC_StatCast - zzAIC_StatPrevC) / 5
+        set zzAIC_RateFilter = R2I(I2R(zzAIC_StatFilter - zzAIC_StatPrevF) / (now - zzAIC_StatTime))
+        set zzAIC_RateEval = R2I(I2R(zzAIC_StatEval - zzAIC_StatPrevE) / (now - zzAIC_StatTime))
+        set zzAIC_RateCast = R2I(I2R(zzAIC_StatCast - zzAIC_StatPrevC) / (now - zzAIC_StatTime))
         set zzAIC_StatPrevF = zzAIC_StatFilter
         set zzAIC_StatPrevE = zzAIC_StatEval
         set zzAIC_StatPrevC = zzAIC_StatCast
         set zzAIC_RateEnum = R2I(I2R(zzAIC_StatEnum) / (now - zzAIC_StatTime))
         set zzAIC_RateScan = R2I(I2R(zzAIC_StatScan) / (now - zzAIC_StatTime))
         set zzAIC_RateNoTarget = R2I(I2R(zzAIC_StatNoTarget) / (now - zzAIC_StatTime))
+        set zzAIC_StatWindow = now - zzAIC_StatTime
+        set zzAIC_RateProcess = R2I(I2R(zzAIC_StatProcess) / zzAIC_StatWindow)
+        set zzAIC_StatProcess = 0
+        set zzAIC_RateTry = R2I(I2R(zzAIC_StatTry) / zzAIC_StatWindow)
+        set zzAIC_StatTry = 0
+        set zzAIC_RateMiss = R2I(I2R(zzAIC_StatMiss) / zzAIC_StatWindow)
+        set zzAIC_StatMiss = 0
+        set zzAIC_RateDispel = R2I(I2R(zzAIC_StatDispel) / zzAIC_StatWindow)
+        set zzAIC_StatDispel = 0
+        set zzAIC_RateDevour = R2I(I2R(zzAIC_StatDevour) / zzAIC_StatWindow)
+        set zzAIC_StatDevour = 0
+        loop
+            exitwhen i >= zzAIC_AbilCount
+            set zzAIC_LastAoe[i] = zzAIC_StatAoe[i]
+            set zzAIC_StatAoe[i] = 0
+            set i = i + 1
+        endloop
         set zzAIC_StatEnum = 0
         set zzAIC_StatScan = 0
         set zzAIC_StatNoTarget = 0
@@ -2765,6 +2800,15 @@ function zzAIC_ChatDebug takes nothing returns nothing
     call DisplayTextToPlayer(GetLocalPlayer(), 0.00, 0.00, "|cff00ff00zzAICast|r " + pol)
     call DisplayTextToPlayer(GetLocalPlayer(), 0.00, 0.00, "|cff00ff00zzAICast|r per-sec filter=" + I2S(zzAIC_RateFilter) + " eval=" + I2S(zzAIC_RateEval) + " cast=" + I2S(zzAIC_RateCast) + " tracked=" + I2S(zzAIC_Seen) + " combat=" + I2S(zzAIC_SeenCombat))
     call DisplayTextToPlayer(GetLocalPlayer(), 0.00, 0.00, "|cff00ff00zzAICast|r per-sec enum=" + I2S(zzAIC_RateEnum) + " scans=" + I2S(zzAIC_RateScan) + " no-target=" + I2S(zzAIC_RateNoTarget) + " states=" + I2S(zzAIC_StateCount))
+    call DisplayTextToPlayer(GetLocalPlayer(), 0.00, 0.00, "|cff00ff00zzAICast|r per-sec process=" + I2S(zzAIC_RateProcess) + " try=" + I2S(zzAIC_RateTry) + " miss=" + I2S(zzAIC_RateMiss) + " dispel-scans=" + I2S(zzAIC_RateDispel) + " devour-scans=" + I2S(zzAIC_RateDevour) + " last-tick=" + I2S(zzAIC_LastProcess))
+    set i = 0
+    loop
+        exitwhen i >= zzAIC_AbilCount
+        if zzAIC_LastAoe[i] > 0 then
+            call DisplayTextToPlayer(GetLocalPlayer(), 0.00, 0.00, "|cff00ff00zzAICast|r point-picker " + zzAIC_AbilOrder[i] + "#" + I2S(i) + " calls=" + I2S(zzAIC_LastAoe[i]) + " window=" + R2SW(zzAIC_StatWindow, 1, 2) + "s")
+        endif
+        set i = i + 1
+    endloop
     loop
         exitwhen p > 11
         call GroupClear(zzAIC_G1)
