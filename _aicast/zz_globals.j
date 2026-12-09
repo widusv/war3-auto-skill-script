@@ -76,6 +76,9 @@
     integer            zzAIC_OID_SMART                    = 0
     integer            zzAIC_OID_HOLD                     = 0
     integer            zzAIC_AbilCount                    = 0
+    integer            zzAIC_AoeEnemies                   = 0
+    integer            zzAIC_AoeAllies                    = 0
+    integer            zzAIC_AoeSleepers                  = 0
     integer array      zzAIC_AbilId
     string array       zzAIC_AbilOrder
     integer array      zzAIC_AbilKind

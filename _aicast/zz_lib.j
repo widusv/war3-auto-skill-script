@@ -1403,6 +1403,55 @@ function zzAIC_CountAllies takes player p, real x, real y, real r returns intege
     return n
 endfunction
 
+function zzAIC_CountAoe takes player p, real x, real y, real r, integer allowstruct returns nothing
+    local group g = zzAIC_G3
+    local unit t
+    local boolean sleeping
+    set zzAIC_Player = p
+    set zzAIC_AoeEnemies = 0
+    set zzAIC_AoeAllies = 0
+    set zzAIC_AoeSleepers = 0
+    call GroupClear(g)
+    call GroupEnumUnitsInRange(g, x, y, r, null)
+    loop
+        set t = FirstOfGroup(g)
+        exitwhen t == null
+        call GroupRemoveUnit(g, t)
+        set zzAIC_StatFilter = zzAIC_StatFilter + 2
+        set sleeping = UnitIsSleeping(t)
+        if sleeping then
+            set zzAIC_AoeSleepers = zzAIC_AoeSleepers + 1
+        endif
+        if GetUnitAbilityLevel(t, 'BNwm') > 0 then
+            set zzAIC_AoeSleepers = zzAIC_AoeSleepers + 1
+        endif
+        if GetWidgetLife(t) >= 0.405 then
+            if IsUnitEnemy(t, p) then
+                if (not IsUnitType(t, UNIT_TYPE_STRUCTURE)) or (allowstruct == 1) then
+                    if IsUnitVisible(t, p) then
+                        if not sleeping then
+                            if GetUnitAbilityLevel(t, 'BNwm') == 0 then
+                                if (zzAIC_EnumGround == 0) or (not IsUnitType(t, UNIT_TYPE_FLYING)) then
+                                    if (zzAIC_SkipImmune == 0) or (not IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE)) then
+                                        set zzAIC_AoeEnemies = zzAIC_AoeEnemies + 1
+                                    endif
+                                endif
+                            endif
+                        endif
+                    endif
+                endif
+            endif
+            if IsUnitAlly(t, p) then
+                if not IsUnitType(t, UNIT_TYPE_STRUCTURE) then
+                    if not IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE) then
+                        set zzAIC_AoeAllies = zzAIC_AoeAllies + 1
+                    endif
+                endif
+            endif
+        endif
+    endloop
+endfunction
+
 function zzAIC_FindAoe takes unit caster, real rng, real area, integer minc, integer noff, real maxdist, integer allowstruct returns boolean
     local group g = zzAIC_G2
     local unit t
@@ -1428,10 +1477,11 @@ function zzAIC_FindAoe takes unit caster, real rng, real area, integer minc, int
         set dy = GetUnitY(t) - GetUnitY(caster)
         set dist = SquareRoot(dx * dx + dy * dy)
         if (maxdist <= 0.0) or (dist <= maxdist) then
-            set n = zzAIC_CountTargets(zzAIC_Player, GetUnitX(t), GetUnitY(t), area, allowstruct)
-            set na = zzAIC_CountVulnAllies(zzAIC_Player, GetUnitX(t), GetUnitY(t), area)
+            call zzAIC_CountAoe(zzAIC_Player, GetUnitX(t), GetUnitY(t), area, allowstruct)
+            set n = zzAIC_AoeEnemies
+            set na = zzAIC_AoeAllies
             set aok = (noff == 0) or ((noff == 1) and (n > na)) or ((noff == 2) and (na == 0))
-            if aok and (zzAIC_CountSleepers(zzAIC_Player, GetUnitX(t), GetUnitY(t), area) == 0) then
+            if aok and (zzAIC_AoeSleepers == 0) then
                 if n > bn then
                     set bn = n
                     set bx = GetUnitX(t)
@@ -2027,6 +2077,12 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
     if mx > 0.0 then
         set pct = I2R(mana) / mx
     endif
+    // Build the type index before scanning for enemies. Units without a
+    // supported ability are common in large battles and need no range scan.
+    set n = zzAIC_TypeIndex(u, now)
+    if n < 1 then
+        return false
+    endif
     if (now - LoadReal(zzAIC_HT, id, 502)) > 2.00 then
         set en = zzAIC_CountEnemies(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 900.0)
         call SaveReal(zzAIC_HT, id, 502, now)
@@ -2035,10 +2091,6 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
         set en = LoadInteger(zzAIC_HT, id, 503)
     endif
     if en < 1 then
-        return false
-    endif
-    set n = zzAIC_TypeIndex(u, now)
-    if n < 1 then
         return false
     endif
     if zzAIC_TryPossess(u, id, now) then
