@@ -50,6 +50,27 @@
     integer            zzAIC_PossessCount              = 0
     integer array      zzAIC_PossessIdx
 
+    // Snapshot scheduling and bounded state cleanup.
+    group array        zzAIC_Batches
+    integer            zzAIC_BatchPhase                  = 0
+    integer            zzAIC_StateHead                   = 0
+    integer            zzAIC_StateCursor                 = 0
+    integer            zzAIC_StateCount                  = 0
+    integer            zzAIC_StatEnum                    = 0
+    integer            zzAIC_StatScan                    = 0
+    integer            zzAIC_StatNoTarget                = 0
+    integer            zzAIC_RateEnum                    = 0
+    integer            zzAIC_RateScan                    = 0
+    integer            zzAIC_RateNoTarget                = 0
+    // Exact-query cache, reset for every unit processing call.
+    integer            zzAIC_NearCount                   = 0
+    real array         zzAIC_NearRadius
+    real array         zzAIC_NearX
+    real array         zzAIC_NearY
+    player array       zzAIC_NearPlayer
+    integer array      zzAIC_NearFlags
+    integer array      zzAIC_NearValue
+
     hashtable          zzAIC_HT                           = null
     hashtable          zzAIC_TypeHT                       = null
     timer              zzAIC_Clock                        = null

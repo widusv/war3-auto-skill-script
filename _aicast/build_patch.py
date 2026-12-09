@@ -115,7 +115,7 @@ for base, order, kind, role, prio, noff, minhp, needmana, minlevel, oid in SPEC:
         targs = r.get('targs1', '') or ''
         raw = (r.get('BuffID1', '') or '').strip().split(',')
         buffs = [x.strip() for x in raw if x.strip()]
-        if role == 2:
+        if role == 2 and order != "rejuvenation":
             buffs = []
         while len(buffs) < 3:
             buffs.append('')
@@ -221,7 +221,7 @@ if os.path.exists(CAMP_FILE):
         targs = r0.get('targs1', '') or ''
         raw = (r0.get('BuffID1', '') or '').strip().split(',')
         buffs = [x.strip() for x in raw if x.strip()]
-        if role == 2:
+        if role == 2 and order != "rejuvenation":
             buffs = []
         while len(buffs) < 3:
             buffs.append('')

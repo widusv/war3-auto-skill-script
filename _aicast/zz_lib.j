@@ -77,6 +77,71 @@ function zzAIC_CountUserPlayers takes nothing returns integer
     return c
 endfunction
 
+// State owners include ordered units and reserved enemy targets.
+// Keys 96/97 are next/previous links. Keep corpses for resurrection.
+function zzAIC_TrackState takes unit u returns nothing
+    local integer id = GetHandleId(u)
+    local integer prev
+    local integer next
+    if LoadUnitHandle(zzAIC_HT, id, 99) == u then
+        return
+    endif
+    // If an engine handle was reused, retain its list position only.
+    if HaveSavedHandle(zzAIC_HT, id, 99) then
+        set prev = LoadInteger(zzAIC_HT, id, 97)
+        set next = LoadInteger(zzAIC_HT, id, 96)
+        call FlushChildHashtable(zzAIC_HT, id)
+        call SaveUnitHandle(zzAIC_HT, id, 99, u)
+        call SaveInteger(zzAIC_HT, id, 97, prev)
+        call SaveInteger(zzAIC_HT, id, 96, next)
+        return
+    endif
+    call FlushChildHashtable(zzAIC_HT, id)
+    call SaveUnitHandle(zzAIC_HT, id, 99, u)
+    call SaveInteger(zzAIC_HT, id, 96, zzAIC_StateHead)
+    if zzAIC_StateHead != 0 then
+        call SaveInteger(zzAIC_HT, zzAIC_StateHead, 97, id)
+    endif
+    set zzAIC_StateHead = id
+    set zzAIC_StateCount = zzAIC_StateCount + 1
+endfunction
+
+function zzAIC_CleanupState takes nothing returns nothing
+    local integer budget = 16
+    local integer id
+    local integer prev
+    local integer next
+    local unit u
+    local boolean discard
+    loop
+        exitwhen (budget <= 0) or (zzAIC_StateHead == 0)
+        if zzAIC_StateCursor == 0 then
+            set zzAIC_StateCursor = zzAIC_StateHead
+        endif
+        set id = zzAIC_StateCursor
+        set u = LoadUnitHandle(zzAIC_HT, id, 99)
+        set next = LoadInteger(zzAIC_HT, id, 96)
+        set discard = GetUnitTypeId(u) == 0
+        if discard then
+            set prev = LoadInteger(zzAIC_HT, id, 97)
+            if prev == 0 then
+                set zzAIC_StateHead = next
+            else
+                call SaveInteger(zzAIC_HT, prev, 96, next)
+            endif
+            if next != 0 then
+                call SaveInteger(zzAIC_HT, next, 97, prev)
+            endif
+            call FlushChildHashtable(zzAIC_HT, id)
+            set zzAIC_StateCount = zzAIC_StateCount - 1
+        endif
+        set zzAIC_StateCursor = next
+        set budget = budget - 1
+        exitwhen next == 0
+    endloop
+    set u = null
+endfunction
+
 function zzAIC_Expired takes unit t, real now returns boolean
     local integer tid = GetHandleId(t)
     if HaveSavedReal(zzAIC_HT, tid, 200) then
@@ -86,6 +151,7 @@ function zzAIC_Expired takes unit t, real now returns boolean
 endfunction
 
 function zzAIC_Reserve takes unit t, real now returns nothing
+    call zzAIC_TrackState(t)
     call SaveReal(zzAIC_HT, GetHandleId(t), 200, now + zzAIC_RESERVE)
 endfunction
 
@@ -165,6 +231,7 @@ function zzAIC_ScanDevour takes player p, real x, real y, real r returns nothing
     set zzAIC_DevAllyBuffs = 0
     set zzAIC_DevAllyDebuffs = 0
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, null)
     loop
         set t = FirstOfGroup(g)
@@ -224,6 +291,7 @@ function zzAIC_CountEatableSummons takes player p, real x, real y, real r return
     local integer n = 0
     set zzAIC_Player = p
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, null)
     loop
         set t = FirstOfGroup(g)
@@ -254,6 +322,7 @@ function zzAIC_PickDevourPoint takes unit caster, real rng, real area returns bo
     set zzAIC_Player = GetOwningPlayer(caster)
     set emergency = zzAIC_HpPct(caster) < 0.30
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -273,6 +342,7 @@ function zzAIC_PickDevourPoint takes unit caster, real rng, real area returns bo
     endif
     set bn = 0
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -346,6 +416,7 @@ function zzAIC_CountRangedEnemies takes player p, real x, real y, real r returns
     local integer n = 0
     set zzAIC_Player = p
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FR)
     loop
         set t = FirstOfGroup(g)
@@ -409,6 +480,7 @@ function zzAIC_PickInvisAlly takes unit caster, real rng, integer selfok returns
     local boolean ok
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
@@ -452,6 +524,7 @@ function zzAIC_PickCloudPoint takes unit caster, real rng returns boolean
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
     set zzAIC_EnumStruct = 1
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     set zzAIC_EnumStruct = 0
     loop
@@ -486,6 +559,7 @@ function zzAIC_PickShackleTarget takes unit caster, real rng returns unit
     local real sc
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -509,6 +583,7 @@ function zzAIC_CountEnemiesNoBuff takes player p, real x, real y, real r, intege
     local integer n = 0
     set zzAIC_Player = p
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -528,6 +603,7 @@ function zzAIC_CountAlliesNoBuff takes player p, real x, real y, real r, integer
     local integer n = 0
     set zzAIC_Player = p
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
@@ -546,6 +622,7 @@ function zzAIC_CountWoundedAllies takes player p, real x, real y, real r, real p
     local integer n = 0
     set zzAIC_Player = p
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
@@ -568,6 +645,7 @@ function zzAIC_PickCorpse takes unit caster, real rng returns unit
     local real d
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng, null)
     loop
         set t = FirstOfGroup(g)
@@ -601,6 +679,7 @@ function zzAIC_PickPurgeTarget takes unit caster, real rng returns unit
     local real hp
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -619,6 +698,7 @@ function zzAIC_PickPurgeTarget takes unit caster, real rng returns unit
         return best
     endif
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
@@ -652,6 +732,7 @@ function zzAIC_CountOwnUnits takes player p, real x, real y, real r returns inte
     local integer n = 0
     set zzAIC_Player = p
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, null)
     loop
         set t = FirstOfGroup(g)
@@ -673,6 +754,7 @@ function zzAIC_ScoreDispel takes player p, real x, real y, real r returns intege
     local integer nd
     set zzAIC_DispelRisk = 0
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, null)
     loop
         set t = FirstOfGroup(g)
@@ -712,6 +794,7 @@ function zzAIC_PickDispelPoint takes unit caster, real rng, real area returns bo
     local integer sc
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, null)
     loop
         set t = FirstOfGroup(g)
@@ -736,14 +819,75 @@ function zzAIC_PickDispelPoint takes unit caster, real rng, real area returns bo
     return bn >= 200
 endfunction
 
+function zzAIC_CountEnemies takes player p, real x, real y, real r returns integer
+    local group g = zzAIC_G3
+    local unit t
+    local integer n = 0
+    set zzAIC_Player = p
+    call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
+    call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FE)
+    loop
+        set t = FirstOfGroup(g)
+        exitwhen t == null
+        call GroupRemoveUnit(g, t)
+        set n = n + 1
+    endloop
+    return n
+endfunction
+
+// Cache identical queries only within one ProcessUnit call. Sleep keeps
+// its original fresh query. Flags, owner and exact origin must all match.
+function zzAIC_NearbyEnemies takes unit u, real r returns integer
+    local integer i = 0
+    local integer flags = zzAIC_EnumStruct + 2 * zzAIC_EnumGround + 4 * zzAIC_SkipImmune
+    local player p = GetOwningPlayer(u)
+    local real x = GetUnitX(u)
+    local real y = GetUnitY(u)
+    local integer n
+    set zzAIC_Player = p
+    loop
+        exitwhen i >= zzAIC_NearCount
+        if (zzAIC_NearRadius[i] == r) and (zzAIC_NearFlags[i] == flags) and (zzAIC_NearX[i] == x) and (zzAIC_NearY[i] == y) and (zzAIC_NearPlayer[i] == p) then
+            return zzAIC_NearValue[i]
+        endif
+        set i = i + 1
+    endloop
+    set n = zzAIC_CountEnemies(p, x, y, r)
+    if i < 16 then
+        set zzAIC_NearRadius[i] = r
+        set zzAIC_NearFlags[i] = flags
+        set zzAIC_NearX[i] = x
+        set zzAIC_NearY[i] = y
+        set zzAIC_NearPlayer[i] = p
+        set zzAIC_NearValue[i] = n
+        set zzAIC_NearCount = i + 1
+    endif
+    return n
+endfunction
+
 function zzAIC_HasEnemyNear takes player p, real x, real y, real r returns boolean
     local group g = zzAIC_G3
     local unit t
     set zzAIC_Player = p
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FE)
     set t = FirstOfGroup(g)
     if t != null then
+        return true
+    endif
+    return false
+endfunction
+
+function zzAIC_HasBuff takes unit t, integer b1, integer b2, integer b3 returns boolean
+    if (b1 != 0) and (GetUnitAbilityLevel(t, b1) > 0) then
+        return true
+    endif
+    if (b2 != 0) and (GetUnitAbilityLevel(t, b2) > 0) then
+        return true
+    endif
+    if (b3 != 0) and (GetUnitAbilityLevel(t, b3) > 0) then
         return true
     endif
     return false
@@ -755,14 +899,16 @@ function zzAIC_PickShieldTarget takes unit caster, real rng returns unit
     local unit best = null
     local integer bn = 0
     local integer sc
+    local real now = TimerGetElapsed(zzAIC_Clock)
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if (t != caster) then
+        if (t != caster) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) and (GetUnitAbilityLevel(t, 'Blsh') == 0) and zzAIC_Expired(t, now) then
             if zzAIC_CountOwnUnits(zzAIC_Player, GetUnitX(t), GetUnitY(t), 180.0) <= 1 then
                 if zzAIC_HasEnemyNear(zzAIC_Player, GetUnitX(t), GetUnitY(t), 180.0) then
                     set sc = 1000 + R2I(GetUnitState(t, UNIT_STATE_MAX_LIFE) * 0.01)
@@ -780,13 +926,13 @@ endfunction
 function zzAIC_BerserkUpdate takes unit u, integer id, real now returns nothing
     local real hp = GetWidgetLife(u)
     local real last = LoadReal(zzAIC_HT, id, 84)
+    if GetUnitAbilityLevel(u, 'Absk') <= 0 then
+        return
+    endif
     if (last > 0.0) and (hp < last - 1.0) then
         call SaveReal(zzAIC_HT, id, 85, now)
     endif
     call SaveReal(zzAIC_HT, id, 84, hp)
-    if GetUnitAbilityLevel(u, 'Absk') <= 0 then
-        return
-    endif
     if GetUnitAbilityLevel(u, 'Bbsk') > 0 then
         return
     endif
@@ -796,7 +942,7 @@ function zzAIC_BerserkUpdate takes unit u, integer id, real now returns nothing
     if (now - LoadReal(zzAIC_HT, id, 85)) < 1.5 then
         return
     endif
-    if not zzAIC_HasEnemyNear(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 900.0) then
+    if not (zzAIC_NearbyEnemies(u, 900.0) > 0) then
         return
     endif
     set zzAIC_SelfIssue = true
@@ -815,7 +961,7 @@ function zzAIC_EtherealUpdate takes unit u, integer id returns nothing
     set state = LoadInteger(zzAIC_HT, id, 91)
     set pct = zzAIC_HpPct(u)
     if state == 0 then
-        if (pct <= 0.25) and zzAIC_HasEnemyNear(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 900.0) then
+        if (pct <= 0.25) and (zzAIC_NearbyEnemies(u, 900.0) > 0) then
             set zzAIC_SelfIssue = true
             call IssueImmediateOrderById(u, 852494)
             call zzAIC_ReissueRecord(u, id)
@@ -823,7 +969,7 @@ function zzAIC_EtherealUpdate takes unit u, integer id returns nothing
             call SaveInteger(zzAIC_HT, id, 91, 1)
         endif
     else
-        if (pct >= 0.60) or not zzAIC_HasEnemyNear(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 900.0) then
+        if (pct >= 0.60) or not (zzAIC_NearbyEnemies(u, 900.0) > 0) then
             set zzAIC_SelfIssue = true
             call IssueImmediateOrderById(u, 852493)
             call zzAIC_ReissueRecord(u, id)
@@ -846,6 +992,7 @@ function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, integer ne
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
     set zzAIC_EnumStruct = allowstruct
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     set zzAIC_EnumStruct = 0
     loop
@@ -904,6 +1051,7 @@ function zzAIC_PickStunTarget takes unit caster, real rng returns unit
     local real now = TimerGetElapsed(zzAIC_Clock)
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -937,6 +1085,7 @@ function zzAIC_PickSilencePoint takes unit caster, real rng returns boolean
     local real mm
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -972,6 +1121,7 @@ function zzAIC_PickCharmTarget takes unit caster, real rng returns unit
     local real sc
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -1007,6 +1157,7 @@ function zzAIC_PickNovaTarget takes unit caster, real rng returns unit
     local real now = TimerGetElapsed(zzAIC_Clock)
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -1038,7 +1189,9 @@ function zzAIC_PickNovaTarget takes unit caster, real rng returns unit
     return big
 endfunction
 
-function zzAIC_PickHeal takes unit caster, real rng, integer selfok returns unit
+function zzAIC_PickHeal takes unit caster, integer i returns unit
+    local real rng = zzAIC_AbilRange[i]
+    local integer selfok = zzAIC_AbilSelf[i]
     local group g = zzAIC_G2
     local unit t
     local unit best = null
@@ -1048,12 +1201,13 @@ function zzAIC_PickHeal takes unit caster, real rng, integer selfok returns unit
     local real missing
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if (t != caster) or (selfok == 1) then
+        if ((t != caster) or (selfok == 1)) and (not zzAIC_HasBuff(t, zzAIC_AbilBuff[i], zzAIC_AbilBuff2[i], zzAIC_AbilBuff3[i])) and ((zzAIC_AbilHoly[i] == 0) or (not IsUnitType(t, UNIT_TYPE_UNDEAD))) then
             set pct = zzAIC_HpPct(t)
             if pct < 0.90 then
                 set missing = GetUnitState(t, UNIT_STATE_MAX_LIFE) - GetUnitState(t, UNIT_STATE_LIFE)
@@ -1076,19 +1230,6 @@ function zzAIC_PickHeal takes unit caster, real rng, integer selfok returns unit
     return best
 endfunction
 
-function zzAIC_HasBuff takes unit t, integer b1, integer b2, integer b3 returns boolean
-    if (b1 != 0) and (GetUnitAbilityLevel(t, b1) > 0) then
-        return true
-    endif
-    if (b2 != 0) and (GetUnitAbilityLevel(t, b2) > 0) then
-        return true
-    endif
-    if (b3 != 0) and (GetUnitAbilityLevel(t, b3) > 0) then
-        return true
-    endif
-    return false
-endfunction
-
 function zzAIC_PickShellAlly takes unit caster, real rng, integer selfok returns unit
     local group g = zzAIC_G2
     local unit t
@@ -1100,6 +1241,7 @@ function zzAIC_PickShellAlly takes unit caster, real rng, integer selfok returns
     local boolean ok
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
@@ -1195,6 +1337,7 @@ function zzAIC_PickBuffAlly takes unit caster, real rng, integer buff1, integer 
     local real sc
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
@@ -1229,6 +1372,7 @@ function zzAIC_PickDebuff takes unit caster, real rng, integer buff1, integer bu
     local real now = TimerGetElapsed(zzAIC_Clock)
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -1267,6 +1411,7 @@ function zzAIC_CountSleepers takes player p, real x, real y, real r returns inte
     local unit t
     local integer n = 0
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, null)
     loop
         set t = FirstOfGroup(g)
@@ -1288,6 +1433,7 @@ function zzAIC_CountVulnAllies takes player p, real x, real y, real r returns in
     local integer n = 0
     set zzAIC_Player = p
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
@@ -1307,24 +1453,9 @@ function zzAIC_CountTargets takes player p, real x, real y, real r, integer allo
     set zzAIC_Player = p
     call GroupClear(g)
     set zzAIC_EnumStruct = allowstruct
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FE)
     set zzAIC_EnumStruct = 0
-    loop
-        set t = FirstOfGroup(g)
-        exitwhen t == null
-        call GroupRemoveUnit(g, t)
-        set n = n + 1
-    endloop
-    return n
-endfunction
-
-function zzAIC_CountEnemies takes player p, real x, real y, real r returns integer
-    local group g = zzAIC_G3
-    local unit t
-    local integer n = 0
-    set zzAIC_Player = p
-    call GroupClear(g)
-    call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
         exitwhen t == null
@@ -1337,12 +1468,11 @@ endfunction
 function zzAIC_ImmolationUpdate takes unit u, integer id returns nothing
     local integer state
     local integer near
-    local player p = GetOwningPlayer(u)
     if (GetUnitAbilityLevel(u, 'A62E') <= 0) and (GetUnitAbilityLevel(u, 'ACim') <= 0) then
         return
     endif
     set state = LoadInteger(zzAIC_HT, id, 92)
-    set near = zzAIC_CountEnemies(p, GetUnitX(u), GetUnitY(u), 320.0)
+    set near = zzAIC_NearbyEnemies(u, 320.0)
     if state == 0 then
         if (near >= 1) and (GetUnitState(u, UNIT_STATE_MANA) >= 25.0) then
             set zzAIC_SelfIssue = true
@@ -1371,6 +1501,7 @@ function zzAIC_CountSummonType takes player p, real x, real y, real r, integer u
         return 0
     endif
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, null)
     loop
         set t = FirstOfGroup(g)
@@ -1393,6 +1524,7 @@ function zzAIC_CountAllies takes player p, real x, real y, real r returns intege
     local integer n = 0
     set zzAIC_Player = p
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
@@ -1412,6 +1544,7 @@ function zzAIC_CountAoe takes player p, real x, real y, real r, integer allowstr
     set zzAIC_AoeAllies = 0
     set zzAIC_AoeSleepers = 0
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, x, y, r, null)
     loop
         set t = FirstOfGroup(g)
@@ -1467,6 +1600,7 @@ function zzAIC_FindAoe takes unit caster, real rng, real area, integer minc, int
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
     set zzAIC_EnumStruct = allowstruct
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     set zzAIC_EnumStruct = 0
     loop
@@ -1530,6 +1664,7 @@ function zzAIC_DoTarget takes unit u, integer i, unit t returns boolean
         set ok = IssueTargetOrder(u, zzAIC_AbilOrder[i], t)
     endif
     set zzAIC_SelfIssue = false
+    set zzAIC_NearCount = 0
     if ok then
         set zzAIC_SelfId = GetHandleId(u)
         set zzAIC_SelfOid = GetUnitCurrentOrder(u)
@@ -1551,6 +1686,7 @@ function zzAIC_DoPoint takes unit u, integer i, real x, real y returns boolean
         set ok = IssuePointOrder(u, zzAIC_AbilOrder[i], x, y)
     endif
     set zzAIC_SelfIssue = false
+    set zzAIC_NearCount = 0
     if ok then
         set zzAIC_SelfId = GetHandleId(u)
         set zzAIC_SelfOid = GetUnitCurrentOrder(u)
@@ -1572,6 +1708,7 @@ function zzAIC_DoImmediate takes unit u, integer i returns boolean
         set ok = IssueImmediateOrder(u, zzAIC_AbilOrder[i])
     endif
     set zzAIC_SelfIssue = false
+    set zzAIC_NearCount = 0
     if ok then
         set zzAIC_SelfId = GetHandleId(u)
         set zzAIC_SelfOid = GetUnitCurrentOrder(u)
@@ -1587,6 +1724,7 @@ function zzAIC_PickFrenzyAlly takes unit caster, real rng, integer buff1, intege
     local real sc
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FA)
     loop
         set t = FirstOfGroup(g)
@@ -1621,6 +1759,7 @@ function zzAIC_PickPossessTarget takes unit caster, real rng returns unit
     local real sc
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -1656,6 +1795,7 @@ function zzAIC_PickUndead takes unit caster, real rng returns unit
     local real sc
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
     call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
@@ -1710,7 +1850,7 @@ function zzAIC_DelayCast takes unit u, integer i, real now returns boolean
 endfunction
 
 function zzAIC_CastOne takes unit u, integer i, real now returns integer
-    local unit tgt
+    local unit tgt = null
     local integer role = zzAIC_AbilRole[i]
     local integer kind = zzAIC_AbilKind[i]
     local integer cnt
@@ -1720,6 +1860,10 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
     local integer nff
     local boolean skip
     local integer mc
+    // Result 2 means pending confirmation, not an unsuccessful search.
+    if LoadReal(zzAIC_HT, GetHandleId(u), 1000 + i) > now then
+        return 2
+    endif
     if zzAIC_AbilPhysical[i] == 1 then
         set zzAIC_SkipImmune = 0
     else
@@ -1745,7 +1889,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         endif
         if tgt != null then
             if zzAIC_DelayCast(u, i, now) then
-                set res = 0
+                set res = 2
             else
                 if zzAIC_DoTarget(u, i, tgt) then
                     set res = 1
@@ -1817,9 +1961,9 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             set maxd = zzAIC_AbilRange[i]
             if (now - LoadReal(zzAIC_HT, GetHandleId(u), 82)) < 0.6 then
                 set skip = true
-            elseif zzAIC_CountEnemies(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 300.0) > 0 then
+            elseif zzAIC_NearbyEnemies(u, 300.0) > 0 then
                 set skip = true
-            elseif zzAIC_CountEnemies(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 900.0) == 0 then
+            elseif zzAIC_NearbyEnemies(u, 900.0) == 0 then
                 set nff = 0
             endif
         endif
@@ -1836,7 +1980,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         if not skip then
             if zzAIC_FindAoe(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i], mc, nff, maxd, zzAIC_AbilStruct[i]) then
                 if zzAIC_DelayCast(u, i, now) then
-                    set res = 0
+                    set res = 2
                 else
                 if zzAIC_DoPoint(u, i, zzAIC_TargetX, zzAIC_TargetY) then
                     set res = 1
@@ -1849,7 +1993,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         endif
         set zzAIC_EnumGround = 0
     elseif role == 2 then
-        set tgt = zzAIC_PickHeal(u, zzAIC_AbilRange[i], zzAIC_AbilSelf[i])
+        set tgt = zzAIC_PickHeal(u, i)
         if (tgt == null) and (zzAIC_AbilHoly[i] == 1) then
             set tgt = zzAIC_PickUndead(u, zzAIC_AbilRange[i])
         endif
@@ -1861,8 +2005,10 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             endif
         endif
     elseif role == 3 then
-        if zzAIC_CountEnemies(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 800.0) >= 1 then
-            if zzAIC_AbilShell[i] == 1 then
+        if zzAIC_NearbyEnemies(u, 800.0) >= 1 then
+            if zzAIC_AbilShield[i] == 1 then
+                set tgt = zzAIC_PickShieldTarget(u, zzAIC_AbilRange[i])
+            elseif zzAIC_AbilShell[i] == 1 then
                 set tgt = zzAIC_PickShellAlly(u, zzAIC_AbilRange[i], zzAIC_AbilSelf[i])
             elseif zzAIC_AbilInvis[i] == 1 then
                 set tgt = zzAIC_PickInvisAlly(u, zzAIC_AbilRange[i], zzAIC_AbilSelf[i])
@@ -1874,6 +2020,9 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             if tgt != null then
                 if zzAIC_DoTarget(u, i, tgt) then
                     set res = 1
+                    if zzAIC_AbilShield[i] == 1 then
+                        call zzAIC_Reserve(tgt, now)
+                    endif
                 else
                     set res = -1
                 endif
@@ -1913,11 +2062,11 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         if zzAIC_AbilOrder[i] == "stomp" then
             set zzAIC_EnumGround = 1
         endif
-        set cnt = zzAIC_CountEnemies(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), r2)
+        set cnt = zzAIC_NearbyEnemies(u, r2)
         set zzAIC_EnumGround = 0
         if cnt >= zzAIC_MELEE_AOE_MIN then
             if zzAIC_DelayCast(u, i, now) then
-                set res = 0
+                set res = 2
             else
             if zzAIC_DoImmediate(u, i) then
                 set res = 1
@@ -1962,19 +2111,19 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             if zzAIC_HpPct(u) > 0.35 then
                 set skip = true
             endif
-            if not zzAIC_HasEnemyNear(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 600.0) then
+            if not (zzAIC_NearbyEnemies(u, 600.0) > 0) then
                 set skip = true
             endif
         elseif zzAIC_AbilOrder[i] == "divineshield" then
             if zzAIC_HpPct(u) > 0.50 then
                 set skip = true
             endif
-            if not zzAIC_HasEnemyNear(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 600.0) then
+            if not (zzAIC_NearbyEnemies(u, 600.0) > 0) then
                 set skip = true
             endif
         endif
         if (zzAIC_AbilOrder[i] == "healingward") or (zzAIC_AbilWard[i] == 1) then
-            if zzAIC_CountEnemies(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 900.0) < 1 then
+            if zzAIC_NearbyEnemies(u, 900.0) < 1 then
                 set skip = true
             endif
             if zzAIC_CountWoundedAllies(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 700.0, 0.5) < 1 then
@@ -2017,40 +2166,73 @@ function zzAIC_CastSuccess takes unit u, integer id, integer i, real now returns
     if zzAIC_AbilRole[i] == 5 then
         call SaveReal(zzAIC_HT, id, 83, now)
     endif
-    call SaveReal(zzAIC_HT, id, 100 + i, now + zzAIC_AbilCd[i])
+    call SaveReal(zzAIC_HT, id, 2000 + i, now + zzAIC_AbilCd[i])
     call SaveReal(zzAIC_HT, id, 20, now)
     call SaveInteger(zzAIC_HT, id, 10, 1)
     call SaveInteger(zzAIC_HT, id, 11, LoadInteger(zzAIC_HT, id, 0))
     call SaveInteger(zzAIC_HT, id, 12, GetUnitCurrentOrder(u))
 endfunction
 
+function zzAIC_Ready takes unit u, integer id, integer i, integer mana, real now returns boolean
+    if zzAIC_AbilValid[i] != 1 then
+        return false
+    endif
+    if GetUnitAbilityLevel(u, zzAIC_AbilId[i]) <= 0 then
+        return false
+    endif
+    if IsUnitType(u, UNIT_TYPE_HERO) and (zzAIC_AbilCd[i] >= zzAIC_HERO_ULT_CD) then
+        return false
+    endif
+    return (LoadReal(zzAIC_HT, id, 2000 + i) <= now) and (LoadReal(zzAIC_HT, id, 3000 + i) <= now) and (mana >= zzAIC_AbilCost[i])
+endfunction
+
+function zzAIC_NoTarget takes integer id, integer i, real now returns nothing
+    local real wait = 1.5
+    if zzAIC_AbilOrder[i] == "sleep" then
+        return
+    endif
+    if (zzAIC_AbilRole[i] == 2) or (zzAIC_AbilOrder[i] == "divineshield") or (zzAIC_AbilOrder[i] == "windwalk") then
+        set wait = 0.5
+    endif
+    call SaveReal(zzAIC_HT, id, 3000 + i, now + wait)
+    call RemoveSavedReal(zzAIC_HT, id, 1000 + i)
+    set zzAIC_StatNoTarget = zzAIC_StatNoTarget + 1
+endfunction
+
 function zzAIC_TryPossess takes unit u, integer id, real now returns boolean
     local integer i = 0
     local integer pi
     local unit tgt
+    local integer mana = R2I(GetUnitState(u, UNIT_STATE_MANA))
     local real mx = GetUnitState(u, UNIT_STATE_MAX_LIFE)
+    local real pen
     if mx <= 0.0 then
         return false
     endif
     if (GetUnitState(u, UNIT_STATE_LIFE) / mx) >= 0.35 then
         return false
     endif
-    // only the pre-indexed possession entries: no 253-entry scan, no string compares
+    // Only pre-indexed possession entries; share cooldown and retry gates.
     loop
         exitwhen i >= zzAIC_PossessCount
         set pi = zzAIC_PossessIdx[i]
-        if GetUnitAbilityLevel(u, zzAIC_AbilId[pi]) > 0 then
-            if GetUnitState(u, UNIT_STATE_MANA) < I2R(zzAIC_AbilCost[pi]) then
-                return true
-            endif
+        if zzAIC_Ready(u, id, pi, mana, now) then
             set tgt = zzAIC_PickPossessTarget(u, zzAIC_AbilRange[pi])
-            if tgt != null then
-                if zzAIC_DoTarget(u, pi, tgt) then
-                    call zzAIC_CastSuccess(u, id, pi, now)
-                    return true
+            if tgt == null then
+                call zzAIC_NoTarget(id, pi, now)
+            elseif zzAIC_DoTarget(u, pi, tgt) then
+                call zzAIC_CastSuccess(u, id, pi, now)
+                return true
+            else
+                set pen = zzAIC_AbilCd[pi] * 0.50
+                if pen < 2.0 then
+                    set pen = 2.0
                 endif
+                if pen > 30.0 then
+                    set pen = 30.0
+                endif
+                call SaveReal(zzAIC_HT, id, 2000 + pi, now + pen)
             endif
-            return false
         endif
         set i = i + 1
     endloop
@@ -2070,7 +2252,6 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
     local integer res
     local integer en
     local real pen
-    local boolean ishero = IsUnitType(u, UNIT_TYPE_HERO)
     if zzAIC_Online and (zzAIC_DryRun == false) then
         return false
     endif
@@ -2084,7 +2265,7 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
         return false
     endif
     if (now - LoadReal(zzAIC_HT, id, 502)) > 2.00 then
-        set en = zzAIC_CountEnemies(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), 900.0)
+        set en = zzAIC_NearbyEnemies(u, 900.0)
         call SaveReal(zzAIC_HT, id, 502, now)
         call SaveInteger(zzAIC_HT, id, 503, en)
     else
@@ -2100,7 +2281,7 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
         loop
             exitwhen k > n
             set i = LoadInteger(zzAIC_TypeHT, t, 10 + k)
-            if (zzAIC_AbilValid[i] == 1) and ((zzAIC_AbilCd[i] < zzAIC_HERO_ULT_CD) or (ishero == false)) and (LoadReal(zzAIC_HT, id, 100 + i) <= now) and (mana >= zzAIC_AbilCost[i]) then
+            if zzAIC_Ready(u, id, i, mana, now) then
                 if zzAIC_AbilCost[i] < bestCost then
                     set bestCost = zzAIC_AbilCost[i]
                     set best = i
@@ -2116,6 +2297,9 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
                 call zzAIC_CastSuccess(u, id, best, now)
                 return true
             endif
+            if res == 0 then
+                call zzAIC_NoTarget(id, best, now)
+            endif
             if res < 0 then
                 set pen = zzAIC_AbilCd[best] * 0.50
                 if pen < 2.0 then
@@ -2124,7 +2308,7 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
                 if pen > 30.0 then
                     set pen = 30.0
                 endif
-                call SaveReal(zzAIC_HT, id, 100 + best, now + pen)
+                call SaveReal(zzAIC_HT, id, 2000 + best, now + pen)
             endif
         endif
         return false
@@ -2133,13 +2317,16 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
     loop
         exitwhen k > n
         set i = LoadInteger(zzAIC_TypeHT, t, 10 + k)
-        if (zzAIC_AbilValid[i] == 1) and ((zzAIC_AbilCd[i] < zzAIC_HERO_ULT_CD) or (ishero == false)) and (LoadReal(zzAIC_HT, id, 100 + i) <= now) and (mana >= zzAIC_AbilCost[i]) then
+        if zzAIC_Ready(u, id, i, mana, now) then
             set res = zzAIC_CastOne(u, i, now)
             call SaveInteger(zzAIC_HT, id, 60, i)
             call SaveInteger(zzAIC_HT, id, 61, res)
             if res == 1 then
                 call zzAIC_CastSuccess(u, id, i, now)
                 return true
+            endif
+            if res == 0 then
+                call zzAIC_NoTarget(id, i, now)
             endif
             if res < 0 then
                 set pen = zzAIC_AbilCd[i] * 0.50
@@ -2149,9 +2336,9 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
                 if pen > 30.0 then
                     set pen = 30.0
                 endif
-                call SaveReal(zzAIC_HT, id, 100 + i, now + pen)
+                call SaveReal(zzAIC_HT, id, 2000 + i, now + pen)
                 if zzAIC_AbilRole[i] == 5 then
-                    call SaveReal(zzAIC_HT, id, 100 + i, now + 5.0)
+                    call SaveReal(zzAIC_HT, id, 2000 + i, now + 5.0)
                     return false
                 endif
             endif
@@ -2254,10 +2441,6 @@ function zzAIC_ProcessUnit takes unit u returns nothing
     local real dx
     local real dy
     local real floorv
-    if LoadUnitHandle(zzAIC_HT, id, 99) != u then
-        call FlushChildHashtable(zzAIC_HT, id)
-        call SaveUnitHandle(zzAIC_HT, id, 99, u)
-    endif
     if GetWidgetLife(u) < 0.405 then
         return
     endif
@@ -2285,6 +2468,8 @@ function zzAIC_ProcessUnit takes unit u returns nothing
     if IsUnitHidden(u) then
         return
     endif
+    call zzAIC_TrackState(u)
+    set zzAIC_NearCount = 0
     call zzAIC_DoomBuff(u)
     set dx = GetUnitX(u) - LoadReal(zzAIC_HT, id, 80)
     set dy = GetUnitY(u) - LoadReal(zzAIC_HT, id, 81)
@@ -2316,14 +2501,14 @@ function zzAIC_ProcessUnit takes unit u returns nothing
         endif
     endif
     set zzAIC_SeenCombat = zzAIC_SeenCombat + 1
+    if now - LoadReal(zzAIC_HT, id, 40) < zzAIC_QUIET then
+        return
+    endif
     if zzAIC_DryRun == false then
         call zzAIC_DefendUpdate(u, id)
         call zzAIC_EtherealUpdate(u, id)
         call zzAIC_ImmolationUpdate(u, id)
         call zzAIC_BerserkUpdate(u, id, now)
-    endif
-    if now - LoadReal(zzAIC_HT, id, 40) < zzAIC_QUIET then
-        return
     endif
     if now - LoadReal(zzAIC_HT, id, 20) < zzAIC_UNIT_CD then
         return
@@ -2359,11 +2544,15 @@ function zzAIC_OnOrder takes nothing returns nothing
         set zzAIC_LastOid = oid
     endif
     set id = GetHandleId(u)
-    if ev == EVENT_PLAYER_UNIT_ISSUED_ORDER then
-        call SaveInteger(zzAIC_HT, id, 70, oid)
+    if zzAIC_Online and (zzAIC_DryRun == false) then
+        return
     endif
     if zzAIC_SelfIssue then
         return
+    endif
+    call zzAIC_TrackState(u)
+    if ev == EVENT_PLAYER_UNIT_ISSUED_ORDER then
+        call SaveInteger(zzAIC_HT, id, 70, oid)
     endif
     if id == zzAIC_SelfId and (now - zzAIC_SelfTime) < 0.5 then
         if oid != zzAIC_OID_ATTACK and oid != zzAIC_OID_MOVE and oid != zzAIC_OID_ATTACKGROUND and oid != zzAIC_OID_PATROL and oid != zzAIC_OID_SMART and oid != zzAIC_OID_HOLD then
@@ -2372,6 +2561,9 @@ function zzAIC_OnOrder takes nothing returns nothing
     endif
     call SaveInteger(zzAIC_HT, id, 0, LoadInteger(zzAIC_HT, id, 0) + 1)
     call SaveReal(zzAIC_HT, id, 40, now)
+    if ev != EVENT_PLAYER_UNIT_ISSUED_TARGET_ORDER then
+        call RemoveSavedHandle(zzAIC_HT, id, 5)
+    endif
     if ev == EVENT_PLAYER_UNIT_ISSUED_POINT_ORDER then
         call SaveInteger(zzAIC_HT, id, 1, 1)
         call SaveInteger(zzAIC_HT, id, 2, oid)
@@ -2387,6 +2579,16 @@ function zzAIC_OnOrder takes nothing returns nothing
     endif
 endfunction
 
+function zzAIC_ProcessQueued takes nothing returns nothing
+    local unit u = GetEnumUnit()
+    if GetUnitTypeId(u) != 0 then
+        if GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER then
+            call zzAIC_ProcessUnit(u)
+        endif
+    endif
+    set u = null
+endfunction
+
 function zzAIC_Main takes nothing returns nothing
     local integer p = 0
     local integer n = 0
@@ -2399,6 +2601,12 @@ function zzAIC_Main takes nothing returns nothing
         set zzAIC_StatPrevF = zzAIC_StatFilter
         set zzAIC_StatPrevE = zzAIC_StatEval
         set zzAIC_StatPrevC = zzAIC_StatCast
+        set zzAIC_RateEnum = R2I(I2R(zzAIC_StatEnum) / (now - zzAIC_StatTime))
+        set zzAIC_RateScan = R2I(I2R(zzAIC_StatScan) / (now - zzAIC_StatTime))
+        set zzAIC_RateNoTarget = R2I(I2R(zzAIC_StatNoTarget) / (now - zzAIC_StatTime))
+        set zzAIC_StatEnum = 0
+        set zzAIC_StatScan = 0
+        set zzAIC_StatNoTarget = 0
         set zzAIC_StatTime = now
     endif
     if now - zzAIC_OnlineCheck > 4.00 then
@@ -2416,32 +2624,45 @@ function zzAIC_Main takes nothing returns nothing
     endif
     set zzAIC_Tick = zzAIC_Tick + 1
     set zzAIC_SeenCombat = 0
-    // small army = revisit each unit every 2 ticks (0.4s), big army backs off
-    if zzAIC_Seen > 120 then
-        set zzAIC_Stride = 6
-    elseif zzAIC_Seen > 40 then
-        set zzAIC_Stride = 4
-    else
-        set zzAIC_Stride = 2
-    endif
-    loop
-        exitwhen p > 11
-        if GetPlayerController(Player(p)) == MAP_CONTROL_USER then
-            call GroupClear(zzAIC_G1)
-            call GroupEnumUnitsOfPlayer(zzAIC_G1, Player(p), null)
-            loop
-                set u = FirstOfGroup(zzAIC_G1)
-                exitwhen u == null
-                call GroupRemoveUnit(zzAIC_G1, u)
-                set n = n + 1
-                if zzAIC_Mod(n, zzAIC_Stride) == zzAIC_Mod(zzAIC_Tick, zzAIC_Stride) then
-                    call zzAIC_ProcessUnit(u)
-                endif
-            endloop
+    call zzAIC_CleanupState()
+    // Enumerate once per complete cycle, then process one bucket per tick.
+    // Discover new/transferred units within 0.5 / 1.0 / 1.5 seconds.
+    // First processing can take up to 0.75 / 1.75 / 2.75 seconds.
+    if zzAIC_BatchPhase == 0 then
+        if zzAIC_Seen > 120 then
+            set zzAIC_Stride = 6
+        elseif zzAIC_Seen > 40 then
+            set zzAIC_Stride = 4
+        else
+            set zzAIC_Stride = 2
         endif
-        set p = p + 1
-    endloop
-    set zzAIC_Seen = n
+        loop
+            exitwhen p >= 6
+            call GroupClear(zzAIC_Batches[p])
+            set p = p + 1
+        endloop
+        set p = 0
+        loop
+            exitwhen p > 11
+            if GetPlayerController(Player(p)) == MAP_CONTROL_USER then
+                call GroupClear(zzAIC_G1)
+                call GroupEnumUnitsOfPlayer(zzAIC_G1, Player(p), null)
+                loop
+                    set u = FirstOfGroup(zzAIC_G1)
+                    exitwhen u == null
+                    call GroupRemoveUnit(zzAIC_G1, u)
+                    call GroupAddUnit(zzAIC_Batches[zzAIC_Mod(n, zzAIC_Stride)], u)
+                    set n = n + 1
+                endloop
+            endif
+            set p = p + 1
+        endloop
+        set zzAIC_Seen = n
+        set zzAIC_StatEnum = zzAIC_StatEnum + n
+    endif
+    call ForGroup(zzAIC_Batches[zzAIC_BatchPhase], function zzAIC_ProcessQueued)
+    set zzAIC_BatchPhase = zzAIC_Mod(zzAIC_BatchPhase + 1, zzAIC_Stride)
+    set u = null
 endfunction
 
 function zzAIC_ClockTick takes nothing returns nothing
@@ -2543,6 +2764,7 @@ function zzAIC_ChatDebug takes nothing returns nothing
     set pol = pol + " quiet=" + R2SW(zzAIC_HERO_QUIET, 1, 0) + " mana=" + R2SW(zzAIC_ManaFloor, 1, 2) + " hmana=" + R2SW(zzAIC_ManaFloorHero, 1, 2) + " ult_cd>=" + R2SW(zzAIC_HERO_ULT_CD, 3, 0)
     call DisplayTextToPlayer(GetLocalPlayer(), 0.00, 0.00, "|cff00ff00zzAICast|r " + pol)
     call DisplayTextToPlayer(GetLocalPlayer(), 0.00, 0.00, "|cff00ff00zzAICast|r per-sec filter=" + I2S(zzAIC_RateFilter) + " eval=" + I2S(zzAIC_RateEval) + " cast=" + I2S(zzAIC_RateCast) + " tracked=" + I2S(zzAIC_Seen) + " combat=" + I2S(zzAIC_SeenCombat))
+    call DisplayTextToPlayer(GetLocalPlayer(), 0.00, 0.00, "|cff00ff00zzAICast|r per-sec enum=" + I2S(zzAIC_RateEnum) + " scans=" + I2S(zzAIC_RateScan) + " no-target=" + I2S(zzAIC_RateNoTarget) + " states=" + I2S(zzAIC_StateCount))
     loop
         exitwhen p > 11
         call GroupClear(zzAIC_G1)
@@ -2788,6 +3010,12 @@ function zzAIC_Init takes nothing returns nothing
     set zzAIC_G1 = CreateGroup()
     set zzAIC_G2 = CreateGroup()
     set zzAIC_G3 = CreateGroup()
+    set i = 0
+    loop
+        exitwhen i >= 6
+        set zzAIC_Batches[i] = CreateGroup()
+        set i = i + 1
+    endloop
     set zzAIC_FE = Filter(function zzAIC_FilterEnemy)
     set zzAIC_FA = Filter(function zzAIC_FilterAlly)
     set zzAIC_FR = Filter(function zzAIC_FilterRangedEnemy)
