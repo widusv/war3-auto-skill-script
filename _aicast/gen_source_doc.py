@@ -17,7 +17,7 @@ line = '=' * 78
 
 doc = []
 doc.append('\ufeff' + line)
-doc.append('魔兽争霸3 1.27b 自动施法 Mod —— 源码（JASS 文本）')
+doc.append('魔兽争霸3 经典版自动施法 Mod —— 源码（JASS 文本）')
 doc.append('版本：%d 条技能表　生成日期：%s' % (count, today))
 doc.append(line)
 doc.append('')

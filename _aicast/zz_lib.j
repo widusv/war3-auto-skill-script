@@ -2093,9 +2093,6 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         endif
         set nff = zzAIC_AbilNoFF[i]
         set skip = false
-        if (zzAIC_AbilOrder[i] == "ensnare") or (zzAIC_AbilOrder[i] == "aerialshackles") or (zzAIC_AbilOrder[i] == "web") then
-            set zzAIC_AbilPhysical[i] = 1
-        endif
         if zzAIC_AbilOrder[i] == "rainoffire" then
             set maxd = zzAIC_AbilRange[i]
             if (now - LoadReal(zzAIC_HT, GetHandleId(u), 82)) < 0.6 then
@@ -2300,7 +2297,22 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
     return res
 endfunction
 
+// Match-only counters by arena, decision outcome and ability rawcode.
+// 0 accepted, 1 rejected, 2 no target/policy, 3 pending, 4 cooldown,
+// 5 retry backoff, 6 mana. Spell effects are independently observed by the map.
+function zzAIC_MatchDecision takes integer id, integer i, integer reason returns nothing
+    local integer lane = LoadInteger(zzAIC_MatchStats, 0, id)
+    local integer key = 8 * lane + reason
+    local integer abil = zzAIC_AbilId[i]
+    if lane > 0 then
+        call SaveInteger(zzAIC_MatchStats, key, abil, LoadInteger(zzAIC_MatchStats, key, abil) + 1)
+    endif
+endfunction
+
 function zzAIC_CastSuccess takes unit u, integer id, integer i, real now returns nothing
+    if zzAIC_MatchStats != null then
+        call zzAIC_MatchDecision(id, i, 0)
+    endif
     set zzAIC_StatCast = zzAIC_StatCast + 1
     if zzAIC_AbilRole[i] == 5 then
         call SaveReal(zzAIC_HT, id, 83, now)
@@ -2322,11 +2334,32 @@ function zzAIC_Ready takes unit u, integer id, integer i, integer mana, real now
     if IsUnitType(u, UNIT_TYPE_HERO) and (zzAIC_AbilCd[i] >= zzAIC_HERO_ULT_CD) then
         return false
     endif
-    return (LoadReal(zzAIC_HT, id, 2000 + i) <= now) and (LoadReal(zzAIC_HT, id, 3000 + i) <= now) and (mana >= zzAIC_AbilCost[i])
+    if LoadReal(zzAIC_HT, id, 2000 + i) > now then
+        if zzAIC_MatchStats != null then
+            call zzAIC_MatchDecision(id, i, 4)
+        endif
+        return false
+    endif
+    if LoadReal(zzAIC_HT, id, 3000 + i) > now then
+        if zzAIC_MatchStats != null then
+            call zzAIC_MatchDecision(id, i, 5)
+        endif
+        return false
+    endif
+    if mana < zzAIC_AbilCost[i] then
+        if zzAIC_MatchStats != null then
+            call zzAIC_MatchDecision(id, i, 6)
+        endif
+        return false
+    endif
+    return true
 endfunction
 
 function zzAIC_NoTarget takes integer id, integer i, real now returns nothing
     local real wait = 1.5
+    if zzAIC_MatchStats != null then
+        call zzAIC_MatchDecision(id, i, 2)
+    endif
     set zzAIC_StatMiss = zzAIC_StatMiss + 1
     if zzAIC_AbilOrder[i] == "sleep" then
         return
@@ -2364,6 +2397,9 @@ function zzAIC_TryPossess takes unit u, integer id, real now returns boolean
                 call zzAIC_CastSuccess(u, id, pi, now)
                 return true
             else
+                if zzAIC_MatchStats != null then
+                    call zzAIC_MatchDecision(id, pi, 1)
+                endif
                 set pen = zzAIC_AbilCd[pi] * 0.50
                 if pen < 2.0 then
                     set pen = 2.0
@@ -2432,6 +2468,9 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
         endloop
         if best >= 0 then
             set res = zzAIC_CastOne(u, best, now)
+            if (res == 2) and (zzAIC_MatchStats != null) then
+                call zzAIC_MatchDecision(id, best, 3)
+            endif
             call SaveInteger(zzAIC_HT, id, 60, best)
             call SaveInteger(zzAIC_HT, id, 61, res)
             if res == 1 then
@@ -2442,6 +2481,9 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
                 call zzAIC_NoTarget(id, best, now)
             endif
             if res < 0 then
+                if zzAIC_MatchStats != null then
+                    call zzAIC_MatchDecision(id, best, 1)
+                endif
                 set pen = zzAIC_AbilCd[best] * 0.50
                 if pen < 2.0 then
                     set pen = 2.0
@@ -2460,6 +2502,9 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
         set i = LoadInteger(zzAIC_TypeHT, t, 10 + k)
         if zzAIC_Ready(u, id, i, mana, now) then
             set res = zzAIC_CastOne(u, i, now)
+            if (res == 2) and (zzAIC_MatchStats != null) then
+                call zzAIC_MatchDecision(id, i, 3)
+            endif
             call SaveInteger(zzAIC_HT, id, 60, i)
             call SaveInteger(zzAIC_HT, id, 61, res)
             if res == 1 then
@@ -2470,6 +2515,9 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
                 call zzAIC_NoTarget(id, i, now)
             endif
             if res < 0 then
+                if zzAIC_MatchStats != null then
+                    call zzAIC_MatchDecision(id, i, 1)
+                endif
                 set pen = zzAIC_AbilCd[i] * 0.50
                 if pen < 2.0 then
                     set pen = 2.0
@@ -2971,6 +3019,9 @@ function zzAIC_BuildTable takes nothing returns nothing
         set zzAIC_AbilStruct[i] = 0
         set zzAIC_AbilNoImmune[i] = 0
         set zzAIC_AbilPhysical[i] = 0
+        if (zzAIC_AbilOrder[i] == "ensnare") or (zzAIC_AbilOrder[i] == "aerialshackles") or (zzAIC_AbilOrder[i] == "web") then
+            set zzAIC_AbilPhysical[i] = 1
+        endif
         set zzAIC_AbilExecHp[i] = 0.0
         set zzAIC_AbilExecLevel[i] = 0
         set zzAIC_AbilAir[i] = 0

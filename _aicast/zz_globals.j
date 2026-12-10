@@ -170,3 +170,5 @@
     integer array      zzAIC_AbilBuff2
     integer array      zzAIC_AbilBuff3
 
+    // Optional single-player map telemetry. Null outside a mirror match.
+    hashtable          zzAIC_MatchStats                   = null
