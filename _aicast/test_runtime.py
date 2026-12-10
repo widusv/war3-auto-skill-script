@@ -432,6 +432,7 @@ class Scenario:
             zzAIC_G1=[], zzAIC_G2=[], zzAIC_G3=[],
             zzAIC_Batches={index: [] for index in range(6)},
             TimerGetElapsed=lambda timer:self.now,
+            GetPlayerId=lambda player:player, RMinBJ=min,
             GetFilterUnit=lambda:self.filter_unit,
             GetEnumUnit=lambda:self.enum_unit,
             GroupEnumUnitsInRange=self.enumerate_range,
@@ -742,10 +743,9 @@ assert scenario.env['zzAIC_StateCount'] == 2
 assert {key[1] for key in state} == {unit.handle for unit in retained}
 print('PASS 10,000 removed-unit records reclaimed in bounded passes; two revivable corpses preserved')
 
-# The ordinary dispel picker still preserves earlier decisions, including
-# out-of-cast-range units that can still contribute to an edge candidate.
-previous = subprocess.check_output(['git', 'show', 'aac169e:_aicast/zz_lib.j'], text=True, encoding='utf-8')
-pickers = [Scenario(version) for version in (previous, source)]
+# Compare both score-bound shortcuts against visiting every center under the current rules.
+exhaustive = source.replace('if upper < 200 then', 'if false then').replace('exitwhen bn >= upper', 'exitwhen false')
+pickers = [Scenario(version) for version in (exhaustive, source)]
 for sim in pickers:
     sim.compile('CountBuffsOn', 'CountDebuffsOn', 'ScoreDispel', 'PickDispelPoint')
 for seed in range(64):
@@ -765,9 +765,21 @@ for seed in range(64):
     for sim in pickers:
         sim.units = units
         chosen = sim.call('PickDispelPoint', caster, 600., 220.)
-        results.append((chosen, sim.env['zzAIC_TargetX'], sim.env['zzAIC_TargetY']))
+        results.append((sim.env['zzAIC_TargetX'], sim.env['zzAIC_TargetY']) if chosen else None)
     assert results[0] == results[1], (seed, results)
-print('PASS 64 mixed ordinary dispel old/new decisions and coordinates')
+print('PASS 64 mixed dispel layouts against exhaustive search')
+ally = Unit(2, x=450.)
+ally.buffs['Bcri'] = 1
+sim.units = [ally]
+assert sim.call('PickDispelPoint', Unit(1), 500., 200.)
+ally.buffs = {'Bslo': 1}
+assert not sim.call('PickDispelPoint', Unit(1), 500., 200.)
+second = Unit(3, x=470.)
+second.buffs = {'Bslo': 1}
+sim.units.append(second)
+assert sim.call('PickDispelPoint', Unit(1), 500., 200.)
+second.buffs['BUfa'] = 1
+assert not sim.call('PickDispelPoint', Unit(1), 500., 200.)
 
 # A friendly debuff is a useful Devour anchor even when every enemy is out of range.
 scenario = Scenario(source)
@@ -783,6 +795,25 @@ ally.owner = 1
 assert scenario.call('PickDevourPoint', caster, 600., 200.)
 ally.life = 0.
 assert not scenario.call('PickDevourPoint', caster, 600., 200.)
+
+# An accepted point blocks the next near-identical one, but leaves another cluster available.
+scenario.compile('CastOne')
+scenario.env.update(zzAIC_DoPoint=lambda *args:False, zzAIC_DryRun=False)
+for field,value in [('Role',1),('Devour',1),('Range',600.),('Area',200.)]:
+    scenario.env['zzAIC_Abil'+field][0] = value
+ally.life = 500.
+assert scenario.call('CastOne', caster, 0, scenario.now) == -1
+assert not scenario.env['zzAIC_DevourUntil'][0]
+scenario.env['zzAIC_DoPoint'] = lambda *args:True
+assert scenario.call('CastOne', caster, 0, scenario.now) == 1
+assert not scenario.call('PickDevourPoint', caster, 600., 200.)
+other = Unit(3, owner=1, x=-400.)
+other.buffs['BUfa'] = 1
+scenario.units.append(other)
+assert scenario.call('PickDevourPoint', caster, 600., 200.) and scenario.env['zzAIC_TargetX'] == other.x
+scenario.units.remove(other)
+scenario.now += .75
+assert scenario.call('PickDevourPoint', caster, 600., 200.)
 
 # Test real dispatch paths rather than just looking for corrected table fields.
 scenario = Scenario(source)

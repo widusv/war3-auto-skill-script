@@ -134,6 +134,10 @@
     integer array      zzAIC_AbilStruct
     integer array      zzAIC_AbilAir
     integer array      zzAIC_AbilShell
+    real array         zzAIC_DevourX
+    real array         zzAIC_DevourY
+    real array         zzAIC_DevourRadius
+    real array         zzAIC_DevourUntil
     integer array      zzAIC_AbilDevour
     integer array      zzAIC_AbilCloud
     integer array      zzAIC_AbilShackle

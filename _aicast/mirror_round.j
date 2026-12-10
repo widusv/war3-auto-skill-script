@@ -48,10 +48,36 @@ function MirrorEffect takes nothing returns nothing
     local integer lane = MirrorLane(u)
     local integer aid = GetSpellAbilityId()
     local integer key = 10 + 2 * lane + GetPlayerId(GetOwningPlayer(u))
+    local integer i = LoadInteger(book,3,aid)
+    local real now
+    local real x
+    local real y
+    local real dx
+    local real dy
+    local real radius
     if not finished[lane] then
         call MirrorBegin()
         call MirrorSpell(lane, aid)
         call SaveInteger(book, key, aid, LoadInteger(book, key, aid) + 1)
+        // Compare consecutive effects of the same skill, side and arena without a spatial scan.
+        if HaveSavedInteger(book,3,aid) and (zzAIC_AbilDevour[i] == 1 or zzAIC_AbilRole[i] == 8) then
+            set x = GetUnitX(u)
+            set y = GetUnitY(u)
+            if zzAIC_AbilDevour[i] == 1 then
+                set x = GetSpellTargetX()
+                set y = GetSpellTargetY()
+            endif
+            set now = TimerGetElapsed(zzAIC_Clock)
+            set dx = x - LoadReal(book,100+key,aid)
+            set dy = y - LoadReal(book,120+key,aid)
+            set radius = 0.5 * zzAIC_AbilArea[i]
+            if HaveSavedReal(book,140+key,aid) and now - LoadReal(book,140+key,aid) <= 0.75 and dx*dx + dy*dy <= radius*radius then
+                call SaveInteger(book,160+key,aid,LoadInteger(book,160+key,aid)+1)
+            endif
+            call SaveReal(book,100+key,aid,x)
+            call SaveReal(book,120+key,aid,y)
+            call SaveReal(book,140+key,aid,now)
+        endif
     endif
     set u = null
 endfunction
@@ -114,6 +140,9 @@ function MirrorSkills takes boolean export returns nothing
             if LoadBoolean(book,lane,aid) then
                 set label = "arena=" + SubString("AB",lane-1,lane) + " " + GetObjectName(aid) + " #" + I2S(aid)
                 call MirrorLine(label + " effect(user,cpu)=" + I2S(LoadInteger(book,10+2*lane,aid)) + "," + I2S(LoadInteger(book,11+2*lane,aid)),export)
+                if HaveSavedReal(book,150+2*lane,aid) or HaveSavedReal(book,151+2*lane,aid) then
+                    call MirrorLine("  nearby consecutive effects within 0.75s (user,cpu)=" + I2S(LoadInteger(book,170+2*lane,aid)) + "," + I2S(LoadInteger(book,171+2*lane,aid)),export)
+                endif
                 set counts = ""
                 set k = 0
                 loop
@@ -140,7 +169,7 @@ function MirrorReport takes nothing returns nothing
     call PauseTimer(meter)
     call PreloadGenClear()
     call PreloadGenStart()
-    call Preload("Round 2. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
+    call Preload("Round 3. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
     call Preload(outcome[1])
     call Preload(outcome[2])
     loop
@@ -277,8 +306,8 @@ function main takes nothing returns nothing
         call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"本局未开始。请从单人自定义游戏大厅进入，玩家 2 选择电脑（疯狂）。")
         return
     endif
-    if LoadInteger(zzAIC_TypeHT,0,-1) != 2 then
-        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 2 轮补丁，再重开本图。本场不计入。")
+    if LoadInteger(zzAIC_TypeHT,0,-1) != 3 then
+        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 3 轮补丁，再重开本图。本场不计入。")
         return
     endif
     set book = InitHashtable()
@@ -288,13 +317,13 @@ function main takes nothing returns nothing
     set arena[1] = Rect(-4096.,0.,4096.,4096.)
     set arena[2] = Rect(-4096.,-4096.,4096.,0.)
     call ReloadGameCachesFromDisk()
-    set cache = InitGameCache("AICMirrorRound2.w3v")
+    set cache = InitGameCache("AICMirrorRound3.w3v")
     set run = GetStoredInteger(cache,"reports","sequence") + 1
     call StoreInteger(cache,"reports","sequence",run)
     if SaveGameCache(cache) then
-        set reportPath = "AICMirror-R2-" + I2S(run) + ".pld"
+        set reportPath = "AICMirror-R3-" + I2S(run) + ".pld"
     else
-        set reportPath = "AICMirror-R2-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
+        set reportPath = "AICMirror-R3-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
     endif
     call SetPlayerHandicap(Player(0),1.)
     call SetPlayerHandicap(Player(1),1.)
@@ -327,7 +356,7 @@ function main takes nothing returns nothing
 endfunction
 
 function config takes nothing returns nothing
-    call SetMapName("恶魔镜像 第2轮")
+    call SetMapName("恶魔镜像 第3轮")
     call SetMapDescription("上 A 下 B，各 12 对 12。玩家 2 请选择电脑（疯狂）。")
     call SetPlayers(2)
     call SetTeams(2)

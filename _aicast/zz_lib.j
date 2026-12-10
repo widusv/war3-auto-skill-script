@@ -285,6 +285,11 @@ function zzAIC_PickDevourPoint takes unit caster, real rng, real area returns bo
     local integer best = 0
     local integer score
     local integer tried = 0
+    local integer owner = GetPlayerId(p)
+    local boolean recent = zzAIC_DevourUntil[owner] > TimerGetElapsed(zzAIC_Clock)
+    local real dx
+    local real dy
+    local real overlap = RMinBJ(area, zzAIC_DevourRadius[owner]) * 0.5
     if zzAIC_HpPct(caster) < 0.85 then
         set recovery = 3
     endif
@@ -299,7 +304,9 @@ function zzAIC_PickDevourPoint takes unit caster, real rng, real area returns bo
         set anchor = FirstOfGroup(anchors)
         exitwhen anchor == null
         call GroupRemoveUnit(anchors, anchor)
-        if zzAIC_DevourValue(anchor, p, recovery) > 0 then
+        set dx = GetUnitX(anchor) - zzAIC_DevourX[owner]
+        set dy = GetUnitY(anchor) - zzAIC_DevourY[owner]
+        if ((not recent) or (dx * dx + dy * dy > overlap * overlap)) and zzAIC_DevourValue(anchor, p, recovery) > 0 then
             call GroupClear(affected)
             set zzAIC_StatDevour = zzAIC_StatDevour + 1
             set zzAIC_StatScan = zzAIC_StatScan + 1
@@ -709,24 +716,21 @@ function zzAIC_ScoreDispel takes player p, real x, real y, real r returns intege
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if GetWidgetLife(t) > 0.405 then
-            if IsUnitEnemy(t, p) then
-                if not IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE) then
-                    if IsUnitType(t, UNIT_TYPE_SUMMONED) then
-                        set sc = sc + 1000
-                    endif
-                    set sc = sc + zzAIC_CountBuffsOn(t) * 100
+        if (GetWidgetLife(t) > 0.405) and not IsUnitType(t, UNIT_TYPE_DEAD) and not IsUnitHidden(t) and not IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE) then
+            if IsUnitEnemy(t, p) and IsUnitVisible(t, p) then
+                if IsUnitType(t, UNIT_TYPE_SUMMONED) then
+                    set sc = sc + 1000
                 endif
-            endif
-            if IsUnitAlly(t, p) then
-                if not IsUnitType(t, UNIT_TYPE_STRUCTURE) then
-                    if zzAIC_CountBuffsOn(t) > 0 then
-                        set zzAIC_DispelRisk = zzAIC_DispelRisk + 1
-                    endif
-                    set nd = zzAIC_CountDebuffsOn(t)
-                    if nd >= 2 then
-                        set sc = sc + nd * 100
-                    endif
+                set sc = sc + 100 * UnitCountBuffsEx(t, true, false, true, false, false, false, false)
+            elseif IsUnitAlly(t, p) and not IsUnitType(t, UNIT_TYPE_STRUCTURE) then
+                if UnitCountBuffsEx(t, true, false, true, false, false, false, false) > 0 then
+                    set zzAIC_DispelRisk = zzAIC_DispelRisk + 1
+                endif
+                set nd = UnitCountBuffsEx(t, false, true, true, false, false, false, false)
+                set sc = sc + nd * 100
+                // One severe disable is worth cleansing on its own.
+                if nd > 0 and (GetUnitAbilityLevel(t, 'Bcri') > 0 or GetUnitAbilityLevel(t, 'BNso') > 0 or GetUnitAbilityLevel(t, 'Bply') > 0 or GetUnitAbilityLevel(t, 'BOhx') > 0) then
+                    set sc = sc + 100
                 endif
             endif
         endif
@@ -745,7 +749,7 @@ function zzAIC_PickDispelPoint takes unit caster, real rng, real area returns bo
     set zzAIC_Player = GetOwningPlayer(caster)
     // Non-negative scores summed over a superset; ignore its risk, which is point-specific.
     set upper = zzAIC_ScoreDispel(zzAIC_Player, GetUnitX(caster), GetUnitY(caster), rng + area + 128.0)
-    if upper == 0 then
+    if upper < 200 then
         set zzAIC_TargetX = 0.0
         set zzAIC_TargetY = 0.0
         return false
@@ -753,13 +757,13 @@ function zzAIC_PickDispelPoint takes unit caster, real rng, real area returns bo
     call GroupClear(g)
     set zzAIC_StatDispel = zzAIC_StatDispel + 1
     set zzAIC_StatScan = zzAIC_StatScan + 1
-    call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, null)
+    call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng, null)
     loop
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if GetWidgetLife(t) > 0.405 then
-            if IsUnitEnemy(t, zzAIC_Player) or IsUnitAlly(t, zzAIC_Player) then
+        if GetWidgetLife(t) > 0.405 and not IsUnitHidden(t) and not IsUnitType(t, UNIT_TYPE_DEAD) then
+            if IsUnitVisible(t, zzAIC_Player) and (IsUnitEnemy(t, zzAIC_Player) or IsUnitAlly(t, zzAIC_Player)) then
                 set sc = zzAIC_ScoreDispel(zzAIC_Player, GetUnitX(t), GetUnitY(t), area)
                 if zzAIC_DispelRisk > 0 then
                     set sc = 0
@@ -1917,6 +1921,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
     local integer nff
     local boolean skip
     local integer mc
+    local integer owner
     // Result 2 means pending confirmation, not an unsuccessful search.
     if LoadReal(zzAIC_HT, GetHandleId(u), 1000 + i) > now then
         return 2
@@ -2010,6 +2015,13 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
             if zzAIC_PickDevourPoint(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i]) then
                 if zzAIC_DoPoint(u, i, zzAIC_TargetX, zzAIC_TargetY) then
+                    if not zzAIC_DryRun then
+                        set owner = GetPlayerId(GetOwningPlayer(u))
+                        set zzAIC_DevourX[owner] = zzAIC_TargetX
+                        set zzAIC_DevourY[owner] = zzAIC_TargetY
+                        set zzAIC_DevourRadius[owner] = zzAIC_AbilArea[i]
+                        set zzAIC_DevourUntil[owner] = now + 0.75
+                    endif
                     set res = 1
                 else
                     set res = -1
@@ -3133,7 +3145,7 @@ function zzAIC_Init takes nothing returns nothing
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 2)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 3)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true
