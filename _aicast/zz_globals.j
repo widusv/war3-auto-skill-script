@@ -127,6 +127,7 @@
     integer array      zzAIC_AbilNoHero
     integer array      zzAIC_AbilNoFF
     real array         zzAIC_AbilMinHp
+    real array         zzAIC_BurnCap
     integer array      zzAIC_AbilNeedMana
     integer array      zzAIC_AbilMinLevel
     integer array      zzAIC_AbilValid

@@ -306,6 +306,8 @@ _before = len(entries)
 entries = [e for e in entries if e[2] not in AUTOCAST_ORDERS]
 print('autocast entries removed:', _before - len(entries))
 
+# Keep the catalog slots and target metadata intact; Sleep is player-controlled.
+entries = [(*e[:4], 10, *e[5:]) if e[2] == 'sleep' else e for e in entries]
 entries.sort(key=lambda e: -e[0])
 
 lines = []
@@ -327,6 +329,14 @@ for idx, e in enumerate(entries):
     lines.append('    set zzAIC_AbilNeedMana[%d] = %d' % (idx, needmana))
     lines.append('    set zzAIC_AbilMinLevel[%d] = %d' % (idx, minlevel))
     lines.append('    set zzAIC_AbilOid[%d] = %d' % (idx, oid))
+
+    if needmana:
+        row = by.get(aid) or by[_camp_map[aid]]
+        cap = 0.0
+        for level in range(3):
+            cap = fnum(row.get('DataA%d' % (level + 1)), cap)
+            assert cap > 0, aid
+            lines.append('    set zzAIC_BurnCap[%d] = %.1f' % (3 * idx + level, cap))
 
     if aid in ENTRY_GROUNDONLY:
         lines.append('    set zzAIC_AbilGroundOnly[%d] = 1' % idx)

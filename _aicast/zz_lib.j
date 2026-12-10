@@ -975,13 +975,14 @@ function zzAIC_ReserveHeal takes unit target, real now returns nothing
     call SaveReal(zzAIC_HT, GetHandleId(target), 201, now + 0.60)
 endfunction
 
-function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, integer needmana, real minhp, integer minlevel, integer allowstruct, real exechp, integer execlvl, boolean summonOnly returns unit
+function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, real burnCap, real minhp, integer minlevel, integer allowstruct, real exechp, integer execlvl, boolean summonOnly returns unit
     local group g = zzAIC_G2
     local unit t
     local unit best = null
     local real bestScore = -1000000.0
     local real sc
     local real life
+    local real mana
     local real now = TimerGetElapsed(zzAIC_Clock)
     local boolean okv
     set zzAIC_Player = GetOwningPlayer(caster)
@@ -1013,14 +1014,18 @@ function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, integer ne
                 endif
                 if okv then
                     if (minlevel <= 0) or IsUnitType(t, UNIT_TYPE_HERO) or (GetUnitLevel(t) >= minlevel) then
-                        if (needmana == 0) or (GetUnitState(t, UNIT_STATE_MANA) >= zzAIC_BURN_MIN_MANA) then
+                        set mana = GetUnitState(t, UNIT_STATE_MANA)
+                        if burnCap > 0.0 then
+                            set mana = RMinBJ(mana, burnCap)
+                        endif
+                        if (burnCap == 0.0) or (mana >= zzAIC_BURN_MIN_MANA) or (life <= 0.70 * mana) then
                             set sc = 0.0 - life * 0.25
                             if IsUnitType(t, UNIT_TYPE_HERO) then
                                 set sc = sc + 400.0
                             endif
-                            if needmana == 1 then
-                                set sc = sc + GetUnitState(t, UNIT_STATE_MANA) * 0.8
-                            elseif GetUnitState(t, UNIT_STATE_MANA) > 0.0 then
+                            if burnCap > 0.0 then
+                                set sc = sc + mana * 0.8
+                            elseif mana > 0.0 then
                                 set sc = sc + 60.0
                             endif
                             if sc > bestScore then
@@ -1967,6 +1972,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
     local boolean skip
     local integer mc
     local integer owner
+    local real burnCap = 0.0
     // Result 2 means pending confirmation, not an unsuccessful search.
     if LoadReal(zzAIC_HT, GetHandleId(u), 1000 + i) > now then
         return 2
@@ -1994,7 +2000,10 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         elseif zzAIC_AbilShackle[i] == 1 then
             set tgt = zzAIC_PickShackleTarget(u, zzAIC_AbilRange[i])
         else
-            set tgt = zzAIC_PickEnemy(u, zzAIC_AbilRange[i], zzAIC_AbilNoHero[i], zzAIC_AbilNeedMana[i], zzAIC_AbilMinHp[i], zzAIC_AbilMinLevel[i], zzAIC_AbilStruct[i], zzAIC_AbilExecHp[i], zzAIC_AbilExecLevel[i], zzAIC_AbilOrder[i] == "controlmagic")
+            if zzAIC_AbilNeedMana[i] == 1 then
+                set burnCap = zzAIC_BurnCap[3*i + IMinBJ(3, GetUnitAbilityLevel(u, zzAIC_AbilId[i])) - 1]
+            endif
+            set tgt = zzAIC_PickEnemy(u, zzAIC_AbilRange[i], zzAIC_AbilNoHero[i], burnCap, zzAIC_AbilMinHp[i], zzAIC_AbilMinLevel[i], zzAIC_AbilStruct[i], zzAIC_AbilExecHp[i], zzAIC_AbilExecLevel[i], zzAIC_AbilOrder[i] == "controlmagic")
         endif
         if tgt != null then
             if ((zzAIC_AbilShackle[i] == 1) or (zzAIC_AbilAncestral[i] == 1)) and zzAIC_DelayCast(u, i, now) then
@@ -2104,7 +2113,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         if not skip then
             set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
             if zzAIC_FindAoe(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i], mc, nff, maxd, zzAIC_AbilStruct[i]) then
-                if (zzAIC_AbilOrder[i] != "flamestrike") and zzAIC_DelayCast(u, i, now) then
+                if (zzAIC_AbilOrder[i] != "flamestrike") and (zzAIC_AbilOrder[i] != "breathoffire") and zzAIC_DelayCast(u, i, now) then
                     set res = 2
                 else
                 if zzAIC_DoPoint(u, i, zzAIC_TargetX, zzAIC_TargetY) then
@@ -3186,7 +3195,7 @@ function zzAIC_Init takes nothing returns nothing
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 4)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 5)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true

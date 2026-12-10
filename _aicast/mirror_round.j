@@ -1,4 +1,13 @@
 globals
+    // Original roster, numbered 1..48. Store labels before corpses decay.
+    integer array rosterType
+    string array rosterName
+    integer array deathSeq
+    integer array deathsInLane
+    real array deathTime
+    real array deathMana
+    integer array effectCount
+    real array firstEffect
     unit array bFighters
     boolean bEngaged = false
     integer array bAliveSamples
@@ -65,9 +74,18 @@ function MirrorEffect takes nothing returns nothing
     local real dx
     local real dy
     local real radius
+    local integer slot
     if not finished[lane] then
         call MirrorBegin()
         call MirrorSpell(lane, aid)
+        set slot = LoadInteger(book,5,GetHandleId(u))
+        if slot > 0 then
+            if effectCount[slot] == 0 then
+                set firstEffect[slot] = TimerGetElapsed(zzAIC_Clock)
+            endif
+            set effectCount[slot] = effectCount[slot] + 1
+            call SaveInteger(book,200+slot,aid,LoadInteger(book,200+slot,aid)+1)
+        endif
         call SaveInteger(book, key, aid, LoadInteger(book, key, aid) + 1)
         // Compare consecutive effects of the same skill, side and arena without a spatial scan.
         if HaveSavedInteger(book,3,aid) and (zzAIC_AbilDevour[i] == 1 or zzAIC_AbilRole[i] == 8) then
@@ -235,6 +253,47 @@ function MirrorChat takes nothing returns nothing
     call MirrorSkills(false)
 endfunction
 
+function MirrorRosterReport takes nothing returns nothing
+    local integer slot = 1
+    local integer lane
+    local integer side
+    local integer k
+    local integer casts
+    local string label
+    local string result
+    local string name
+    call Preload("Roster: original side 0=user/1=cpu; times use the match clock; #ability=count is SPELL_EFFECT, not hits.")
+    loop
+        exitwhen slot > 48
+        set lane = (slot-1)/24
+        set side = ModuloInteger((slot-1)/12,2)
+        set name = rosterName[slot]
+        if name == null or name == "" then
+            set name = LoadStr(book,4,rosterType[slot])
+        endif
+        set label = SubString("AB",lane,lane+1) + " side=" + I2S(side) + " slot=" + I2S(ModuloInteger(slot-1,12)+1) + " " + name
+        set result = " survived"
+        if deathSeq[slot] > 0 then
+            set result = " death=" + I2S(deathSeq[slot]) + " t=" + R2S(deathTime[slot]) + " mana=" + R2S(deathMana[slot])
+        endif
+        call Preload(label + result + " effects=" + I2S(effectCount[slot]))
+        if effectCount[slot] > 0 then
+            set result = "  first-effect-t=" + R2S(firstEffect[slot])
+            set k = 0
+            loop
+                exitwhen k >= spellCount
+                set casts = LoadInteger(book,200+slot,spellList[k])
+                if casts > 0 then
+                    set result = result + " #" + I2S(spellList[k]) + "=" + I2S(casts)
+                endif
+                set k = k + 1
+            endloop
+            call Preload(result)
+        endif
+        set slot = slot + 1
+    endloop
+endfunction
+
 function MirrorReport takes nothing returns nothing
     local integer i = 0
     local real duration = TimerGetElapsed(zzAIC_Clock) - startTime
@@ -242,7 +301,7 @@ function MirrorReport takes nothing returns nothing
     call PauseTimer(meter)
     call PreloadGenClear()
     call PreloadGenStart()
-    call Preload("Round 4. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
+    call Preload("Round 5. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
     call Preload(outcome[1])
     call Preload(outcome[2])
     loop
@@ -257,6 +316,7 @@ function MirrorReport takes nothing returns nothing
         call Preload("B caster side=" + I2S(i) + " devour starts / starts near howled allies / total howled allies in circles=" + I2S(bDevourStarts[i]) + "/" + I2S(bDevourWithHowl[i]) + "/" + I2S(bHowledInCircle[i]))
         set i = i + 1
     endloop
+    call MirrorRosterReport()
     call MirrorSkills(true)
     if engaged and duration > 0. then
         call Preload("combat-seconds=" + R2S(duration) + " filter/s mean=" + R2S(I2R(zzAIC_StatFilter-startFilters)/duration) + " peak-window=" + I2S(peakFilters) + " windows=" + I2S(windowCount))
@@ -348,13 +408,25 @@ function MirrorSettle takes nothing returns nothing
 endfunction
 
 function MirrorChanged takes nothing returns nothing
-    if not finished[MirrorLane(GetTriggerUnit())] then
+    local unit u = GetTriggerUnit()
+    local integer lane = MirrorLane(u)
+    local integer slot = LoadInteger(book,5,GetHandleId(u))
+    if not finished[lane] then
+        if GetTriggerEventId() == EVENT_PLAYER_UNIT_DEATH and slot > 0 then
+            set deathsInLane[lane] = deathsInLane[lane] + 1
+            set deathSeq[slot] = deathsInLane[lane]
+            set deathTime[slot] = TimerGetElapsed(zzAIC_Clock)
+            set deathMana[slot] = GetUnitState(u,UNIT_STATE_MANA)
+            call RemoveSavedInteger(book,5,GetHandleId(u))
+        endif
         call TimerStart(settle,0.,false,function MirrorSettle)
     endif
+    set u = null
 endfunction
 
 function MirrorSpawn takes integer lane, integer slot, integer aid returns nothing
     local integer side = 0
+    local integer index
     local real x = 1400. + 180. * I2R(slot/4)
     local real y = 2048. + 160. * (I2R(ModuloInteger(slot,4))-1.5)
     local unit u
@@ -364,6 +436,10 @@ function MirrorSpawn takes integer lane, integer slot, integer aid returns nothi
     loop
         exitwhen side > 1
         set u = CreateUnit(Player(side),aid,(2.*I2R(side)-1.)*x,y,180.*I2R(side))
+        set index = (lane-1)*24 + side*12 + slot + 1
+        set rosterName[index] = GetUnitName(u)
+        set rosterType[index] = aid
+        call SaveInteger(book,5,GetHandleId(u),index)
         call SaveInteger(zzAIC_MatchStats,0,GetHandleId(u),lane)
         if lane == 2 then
             set bFighters[side*12+slot] = u
@@ -390,8 +466,8 @@ function main takes nothing returns nothing
         call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"本局未开始。请从单人自定义游戏大厅进入，玩家 2 选择电脑（疯狂）。")
         return
     endif
-    if LoadInteger(zzAIC_TypeHT,0,-1) != 4 then
-        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 4 轮补丁，再重开本图。本场不计入。")
+    if LoadInteger(zzAIC_TypeHT,0,-1) != 5 then
+        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 5 轮补丁，再重开本图。本场不计入。")
         return
     endif
     set book = InitHashtable()
@@ -401,13 +477,13 @@ function main takes nothing returns nothing
     set arena[1] = Rect(-4096.,0.,4096.,4096.)
     set arena[2] = Rect(-4096.,-4096.,4096.,0.)
     call ReloadGameCachesFromDisk()
-    set cache = InitGameCache("AICMirrorRound4.w3v")
+    set cache = InitGameCache("AICMirrorRound5.w3v")
     set run = GetStoredInteger(cache,"reports","sequence") + 1
     call StoreInteger(cache,"reports","sequence",run)
     if SaveGameCache(cache) then
-        set reportPath = "AICMirror-R4-" + I2S(run) + ".pld"
+        set reportPath = "AICMirror-R5-" + I2S(run) + ".pld"
     else
-        set reportPath = "AICMirror-R4-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
+        set reportPath = "AICMirror-R5-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
     endif
     call SetPlayerHandicap(Player(0),1.)
     call SetPlayerHandicap(Player(1),1.)
@@ -442,7 +518,7 @@ function main takes nothing returns nothing
 endfunction
 
 function config takes nothing returns nothing
-    call SetMapName("恶魔镜像 第4轮")
+    call SetMapName("恶魔镜像 第5轮")
     call SetMapDescription("上 A 下 B，各 12 对 12。玩家 2 请选择电脑（疯狂）。")
     call SetPlayers(2)
     call SetTeams(2)

@@ -398,13 +398,13 @@ sleep_line='if (zzAIC_AbilOrder[i] != "sleep") or (zzAIC_CountEnemies(GetOwningP
 assert sleep_line in source and sleep_line in old_source
 old_data=json.loads(subprocess.check_output(['git','show','651d0b9:_aicast/abilities.json'],text=True,encoding='utf-8'))
 data=json.loads((root/'abilities.json').read_text(encoding='utf-8'))
-assert [x for x in old_data if x['order']=='sleep']==[x for x in data if x['order']=='sleep']
+assert [dict(x, role=10) for x in old_data if x['order']=='sleep']==[x for x in data if x['order']=='sleep']
 count=len(data)
 key_sets=[set(range(base,base+count)) for base in (1000,2000,3000)]
 assert all(not (a&b) for j,a in enumerate(key_sets) for b in key_sets[j+1:])
 assert all(200 not in keys for keys in key_sets)
 assert '100 + i' not in source and '100 + best' not in source
-print('PASS frozen Sleep configuration/picker/threshold and disjoint state key ranges')
+print('PASS manual-only Sleep slots and preserved picker/threshold and disjoint state key ranges')
 
 
 class Scenario:
@@ -432,7 +432,7 @@ class Scenario:
             zzAIC_G1=[], zzAIC_G2=[], zzAIC_G3=[],
             zzAIC_Batches={index: [] for index in range(6)},
             TimerGetElapsed=lambda timer:self.now,
-            GetPlayerId=lambda player:player, RMinBJ=min,
+            GetPlayerId=lambda player:player, RMinBJ=min, IMinBJ=min,
             GetFilterUnit=lambda:self.filter_unit,
             GetEnumUnit=lambda:self.enum_unit,
             GroupEnumUnitsInRange=self.enumerate_range,
@@ -571,7 +571,7 @@ print(f'PASS {comparisons} old/new AOE equivalence cases including sleep, visibi
 
 # Exercise actual TryCast -> CastOne -> FindAoe when exactly one enemy is present.
 # External ProcessUnit scheduling is held fixed at 0.5s to isolate retry savings.
-for order, role, expected_new in (('breathoffire', 1, 1200), ('sleep', 4, 3600)):
+for order, role, expected_new in (('shockwave', 1, 1200), ('sleep', 4, 3600)):
     search_counts = []
     for text in (old_source, source):
         state.clear()
@@ -606,7 +606,7 @@ for order, role, expected_new in (('breathoffire', 1, 1200), ('sleep', 4, 3600))
                 assert not scenario.call('TryCast', caster, caster.handle, scenario.now)
         metric = 'enemy_counts' if order == 'sleep' else 'selections'
         search_counts.append(scenario.counts[metric])
-        if text == source and order == 'breathoffire':
+        if text == source and order == 'shockwave':
             # Retry expires at t+1.5; an appearing valid cluster is then reconsidered.
             caster = casters[0]
             retry_at = load('units', caster.handle, 3000)
@@ -991,6 +991,27 @@ def decide(sim, caster, advance=0.):
 
 sim = catalog_scenario(source)
 assert sim.env['zzAIC_AbilCount'] == len(data)
+# At equal drain caps prefer the wounded caster, even against excess blue mana.
+for aid, level, cap in [('Ambb', 1, 100), ('AEmb', 1, 50), ('AEmb', 3, 150)]:
+    row = next(row for row in data if row['id'] == aid)
+    caster = reset_case(sim, row)
+    caster.buffs[aid] = level
+    wounded = Unit(41, owner=1, x=100., life=150.)
+    healthy = Unit(42, owner=1, x=100., life=400.)
+    healthy.mana, wounded.mana = 500., cap
+    sim.units.extend([healthy, wounded])
+    assert sim.env['zzAIC_BurnCap'][3*row['i']+level-1] == cap
+    assert decide(sim, caster) and sim.orders[-1][2] == (wounded,)
+    caster = reset_case(sim, row)
+    wounded.life, wounded.mana = 20., 32.
+    sim.units.append(wounded)
+    assert decide(sim, caster) and sim.orders[-1][2] == (wounded,)
+
+row = next(row for row in data if row['id'] == 'ACbc')
+caster = reset_case(sim, row)
+sim.units.extend(Unit(i, owner=1, x=200.+i, life=900.) for i in (1,2,3))
+assert decide(sim, caster) and sim.orders[-1][:2] == ('Point','breathoffire')
+print('PASS per-level Mana Burn cap, low-mana finisher and immediate Breath of Fire')
 damage_orders = set('chainlightning deathcoil fingerofdeath firebolt forkedlightning frostnova manaburn thunderbolt blizzard breathoffire breathoffrost carrionswarm clusterrockets flamestrike impale monsoon rainofchaos rainoffire shockwave acidbomb entanglingroots shadowstrike soulburn fanofknives stomp thunderclap aerialshackles'.split())
 for row in data:
     i, order = row['i'], row['order']
