@@ -442,13 +442,15 @@ class Scenario:
             IsUnitVisible=lambda unit, player:getattr(unit, 'visible', True),
             IsUnitHidden=lambda unit:getattr(unit, 'hidden', False),
             UnitIsSleeping=lambda unit:getattr(unit, 'sleeping', False),
+            UnitCountBuffsEx=lambda u,pos,neg,*flags: sum(u.buffs.get(b,0) for b in
+                (('Bblo','Binf','BUfa') if pos else ()) + (('Bslo','Bcri','BNht') if neg else ())),
             IsUnitType=self.is_unit_type,
             SquareRoot=math.sqrt,
             zzAIC_ProcessUnit=lambda unit:self.processed.update([unit.handle]),
             zzAIC_CountUserPlayers=lambda:1,
             zzAIC_TryPossess=lambda *args:False,
         )
-        for kind in ('structure', 'flying', 'magic_immune', 'summoned'):
+        for kind in ('structure', 'flying', 'magic_immune', 'summoned', 'melee_attacker'):
             self.env['UNIT_TYPE_' + kind.upper()] = kind
         self.compile('FilterEnemy', 'FilterAlly')
         self.env['zzAIC_FE'] = self.env['zzAIC_FilterEnemy']
@@ -642,7 +644,7 @@ for summons in (False, True):
     state.clear()
     scenario = Scenario(source)
     scenario.compile('CountBuffsOn', 'CountDebuffsOn', 'IsSpellImmune', 'HpPct',
-                     'ScanDevour', 'CountEatableSummons', 'PickDevourPoint', 'ScoreDispel', 'PickDispelPoint')
+                     'DevourValue', 'PickDevourPoint', 'ScoreDispel', 'PickDispelPoint')
     caster = Unit(2000, x=-300.)
     enemies = [Unit(index + 1, owner=1, x=index * 5.) for index in range(30)]
     for unit in enemies:
@@ -740,13 +742,12 @@ assert scenario.env['zzAIC_StateCount'] == 2
 assert {key[1] for key in state} == {unit.handle for unit in retained}
 print('PASS 10,000 removed-unit records reclaimed in bounded passes; two revivable corpses preserved')
 
-# Compare both dispellers with the immediately preceding release, including
+# The ordinary dispel picker still preserves earlier decisions, including
 # out-of-cast-range units that can still contribute to an edge candidate.
 previous = subprocess.check_output(['git', 'show', 'aac169e:_aicast/zz_lib.j'], text=True, encoding='utf-8')
 pickers = [Scenario(version) for version in (previous, source)]
 for sim in pickers:
-    sim.compile('CountBuffsOn', 'CountDebuffsOn', 'IsSpellImmune', 'HpPct', 'ScanDevour',
-                'CountEatableSummons', 'PickDevourPoint', 'ScoreDispel', 'PickDispelPoint')
+    sim.compile('CountBuffsOn', 'CountDebuffsOn', 'ScoreDispel', 'PickDispelPoint')
 for seed in range(64):
     rng = random.Random(seed)
     caster = Unit(601, life=200 if seed % 2 else 700)
@@ -760,14 +761,28 @@ for seed in range(64):
         for buff in ('Bblo', 'Binv', 'Bslo', 'Bcri'):
             unit.buffs[buff] = int(seed % 5 != 0 and rng.random() < .15)
         units.append(unit)
-    for picker in ('PickDevourPoint', 'PickDispelPoint'):
-        results = []
-        for sim in pickers:
-            sim.units = units
-            chosen = sim.call(picker, caster, 600., 220.)
-            results.append((chosen, sim.env['zzAIC_TargetX'], sim.env['zzAIC_TargetY']))
-        assert results[0] == results[1], (seed, picker, results)
-print('PASS 128 mixed dispel/devour old/new decisions and coordinates')
+    results = []
+    for sim in pickers:
+        sim.units = units
+        chosen = sim.call('PickDispelPoint', caster, 600., 220.)
+        results.append((chosen, sim.env['zzAIC_TargetX'], sim.env['zzAIC_TargetY']))
+    assert results[0] == results[1], (seed, results)
+print('PASS 64 mixed ordinary dispel old/new decisions and coordinates')
+
+# A friendly debuff is a useful Devour anchor even when every enemy is out of range.
+scenario = Scenario(source)
+scenario.compile('IsSpellImmune', 'HpPct', 'DevourValue', 'PickDevourPoint')
+caster, ally = Unit(1), Unit(2, x=420.)
+ally.buffs['BNht'] = 1
+scenario.units = [caster, ally]
+assert scenario.call('PickDevourPoint', caster, 600., 200.)
+assert scenario.env['zzAIC_TargetX'] == ally.x
+ally.buffs = {'BUfa': 1}
+assert not scenario.call('PickDevourPoint', caster, 600., 200.)
+ally.owner = 1
+assert scenario.call('PickDevourPoint', caster, 600., 200.)
+ally.life = 0.
+assert not scenario.call('PickDevourPoint', caster, 600., 200.)
 
 # Test real dispatch paths rather than just looking for corrected table fields.
 scenario = Scenario(source)
@@ -1018,7 +1033,10 @@ for row in data:
             save('units', caster.handle, 503, 5)
             decide(sim, caster)
             decide(sim, caster, 1.5)
-            assert not sim.orders, (row, invalid, sim.orders)
+            if invalid == 'immune' and order == 'aerialshackles':
+                assert sim.orders and sim.orders[0][2] == (enemies[-1],), row
+            else:
+                assert not sim.orders, (row, invalid, sim.orders)
 print(f'PASS full table: {len(data)} variants / {len(set(r["order"] for r in data))} orders; {sum(r["order"] in damage_orders for r in data)} offensive variants x 4 invalid scenes')
 
 # Reproduce the reported sequence rather than merely checking a death predicate.

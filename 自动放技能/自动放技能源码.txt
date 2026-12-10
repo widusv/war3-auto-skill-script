@@ -1,6 +1,6 @@
 ﻿==============================================================================
 魔兽争霸3 经典版自动施法 Mod —— 源码（JASS 文本）
-版本：287 条技能表　生成日期：2026-12-11
+版本：289 条技能表　生成日期：2026-12-11
 ==============================================================================
 
 【一、注入位置说明】
@@ -175,11 +175,6 @@
     integer array      zzAIC_AbilGroundOnly
     integer array      zzAIC_AbilSummon
     boolexpr           zzAIC_FR                           = null
-    integer            zzAIC_DevBuffs                      = 0
-    integer            zzAIC_DevDebuffs                    = 0
-    integer            zzAIC_DevRisk                       = 0
-    integer            zzAIC_DevAllyBuffs                  = 0
-    integer            zzAIC_DevAllyDebuffs                = 0
     real array         zzAIC_AbilExecHp
     integer array      zzAIC_AbilExecLevel
     integer            zzAIC_EnumStruct                     = 0
@@ -418,44 +413,6 @@ function zzAIC_CountDebuffsOn takes unit t returns integer
     return n
 endfunction
 
-function zzAIC_ScanDevour takes player p, real x, real y, real r returns nothing
-    local group g = zzAIC_G3
-    local unit t
-    local integer nb
-    local integer nd
-    set zzAIC_Player = p
-    set zzAIC_DevBuffs = 0
-    set zzAIC_DevDebuffs = 0
-    set zzAIC_DevRisk = 0
-    set zzAIC_DevAllyBuffs = 0
-    set zzAIC_DevAllyDebuffs = 0
-    call GroupClear(g)
-    set zzAIC_StatDevour = zzAIC_StatDevour + 1
-    set zzAIC_StatScan = zzAIC_StatScan + 1
-    call GroupEnumUnitsInRange(g, x, y, r, null)
-    loop
-        set t = FirstOfGroup(g)
-        exitwhen t == null
-        call GroupRemoveUnit(g, t)
-        if GetWidgetLife(t) > 0.405 then
-            if IsUnitEnemy(t, p) then
-                if not IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE) then
-                    set zzAIC_DevBuffs = zzAIC_DevBuffs + zzAIC_CountBuffsOn(t)
-                    set zzAIC_DevDebuffs = zzAIC_DevDebuffs + zzAIC_CountDebuffsOn(t)
-                endif
-            elseif IsUnitAlly(t, p) then
-                set nb = zzAIC_CountBuffsOn(t)
-                set nd = zzAIC_CountDebuffsOn(t)
-                set zzAIC_DevAllyBuffs = zzAIC_DevAllyBuffs + nb
-                set zzAIC_DevAllyDebuffs = zzAIC_DevAllyDebuffs + nd
-                if (nb > 0) and (nb >= nd) then
-                    set zzAIC_DevRisk = zzAIC_DevRisk + 1
-                endif
-            endif
-        endif
-    endloop
-endfunction
-
 function zzAIC_HasResistSkin takes unit t returns boolean
     if GetUnitAbilityLevel(t, 'Arsk') > 0 then
         return true
@@ -485,122 +442,81 @@ function zzAIC_IsSpellImmune takes unit t returns boolean
     return false
 endfunction
 
-function zzAIC_CountEatableSummons takes player p, real x, real y, real r returns integer
-    local group g = zzAIC_G3
-    local unit t
-    local integer n = 0
-    set zzAIC_Player = p
-    call GroupClear(g)
-    set zzAIC_StatDevour = zzAIC_StatDevour + 1
-    set zzAIC_StatScan = zzAIC_StatScan + 1
-    call GroupEnumUnitsInRange(g, x, y, r, null)
-    loop
-        set t = FirstOfGroup(g)
-        exitwhen t == null
-        call GroupRemoveUnit(g, t)
-        if GetWidgetLife(t) > 0.405 then
-            if IsUnitEnemy(t, p) then
-                if IsUnitType(t, UNIT_TYPE_SUMMONED) then
-                    if not zzAIC_IsSpellImmune(t) then
-                        set n = n + 1
-                    endif
-                endif
-            endif
+// Read dispellable magic from the engine, including map-specific buff IDs.
+function zzAIC_DevourValue takes unit t, player p, integer recovery returns integer
+    local boolean enemy = IsUnitEnemy(t, p)
+    local integer gain
+    local integer risk
+    local integer value = 0
+    if (GetWidgetLife(t) <= 0.405) or IsUnitType(t, UNIT_TYPE_DEAD) or IsUnitHidden(t) or IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE) then
+        return 0
+    endif
+    if enemy then
+        if not IsUnitVisible(t, p) then
+            return 0
         endif
-    endloop
-    return n
+        if IsUnitType(t, UNIT_TYPE_SUMMONED) and not zzAIC_IsSpellImmune(t) then
+            set value = 16
+        endif
+    elseif not IsUnitAlly(t, p) then
+        return 0
+    endif
+    set gain = UnitCountBuffsEx(t, enemy, not enemy, true, false, false, false, false)
+    set risk = UnitCountBuffsEx(t, not enemy, enemy, true, false, false, false, false)
+    if gain > 0 then
+        set value = value + gain * 4 + recovery
+    endif
+    return value - 3 * risk
 endfunction
 
 function zzAIC_PickDevourPoint takes unit caster, real rng, real area returns boolean
-    local group g = zzAIC_G2
+    local player p = GetOwningPlayer(caster)
+    local group anchors = zzAIC_G2
+    local group affected = zzAIC_G3
+    local unit anchor
     local unit t
-    local real bx = 0.0
-    local real by = 0.0
-    local integer bn = 0
-    local integer upper
-    local integer sc
-    local boolean ok
-    local boolean emergency
-    set zzAIC_Player = GetOwningPlayer(caster)
-    set emergency = zzAIC_HpPct(caster) < 0.30
-    set upper = zzAIC_CountEatableSummons(zzAIC_Player, GetUnitX(caster), GetUnitY(caster), rng + area + 128.0)
-    if upper > 0 then
-        call GroupClear(g)
-        set zzAIC_StatDevour = zzAIC_StatDevour + 1
-        set zzAIC_StatScan = zzAIC_StatScan + 1
-        call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
-        loop
-            set t = FirstOfGroup(g)
-            exitwhen t == null
-            call GroupRemoveUnit(g, t)
-            set sc = zzAIC_CountEatableSummons(zzAIC_Player, GetUnitX(t), GetUnitY(t), area)
-            if sc > bn then
-                set bn = sc
-                set bx = GetUnitX(t)
-                set by = GetUnitY(t)
-                exitwhen bn >= upper
-            endif
-        endloop
-        if bn >= 1 then
-            set zzAIC_TargetX = bx
-            set zzAIC_TargetY = by
-            return true
-        endif
+    local integer recovery = 0
+    local integer best = 0
+    local integer score
+    local integer tried = 0
+    if zzAIC_HpPct(caster) < 0.85 then
+        set recovery = 3
     endif
-    call zzAIC_ScanDevour(zzAIC_Player, GetUnitX(caster), GetUnitY(caster), rng + area + 128.0)
-    set upper = (zzAIC_DevBuffs + zzAIC_DevAllyDebuffs) * 10
-    if emergency then
-        set upper = upper + (zzAIC_DevDebuffs + zzAIC_DevAllyBuffs) * 10
+    if GetUnitState(caster, UNIT_STATE_MAX_MANA) - GetUnitState(caster, UNIT_STATE_MANA) >= 50.0 then
+        set recovery = recovery + 2
     endif
-    if upper == 0 then
-        set zzAIC_TargetX = 0.0
-        set zzAIC_TargetY = 0.0
-        return false
-    endif
-    set bn = 0
-    call GroupClear(g)
+    call GroupClear(anchors)
     set zzAIC_StatDevour = zzAIC_StatDevour + 1
     set zzAIC_StatScan = zzAIC_StatScan + 1
-    call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
+    call GroupEnumUnitsInRange(anchors, GetUnitX(caster), GetUnitY(caster), rng, null)
     loop
-        set t = FirstOfGroup(g)
-        exitwhen t == null
-        call GroupRemoveUnit(g, t)
-        call zzAIC_ScanDevour(zzAIC_Player, GetUnitX(t), GetUnitY(t), area)
-        if emergency then
-            set sc = (zzAIC_DevBuffs + zzAIC_DevAllyBuffs + zzAIC_DevDebuffs + zzAIC_DevAllyDebuffs) * 10
-            if sc > bn then
-                set bn = sc
-                set bx = GetUnitX(t)
-                set by = GetUnitY(t)
+        set anchor = FirstOfGroup(anchors)
+        exitwhen anchor == null
+        call GroupRemoveUnit(anchors, anchor)
+        if zzAIC_DevourValue(anchor, p, recovery) > 0 then
+            call GroupClear(affected)
+            set zzAIC_StatDevour = zzAIC_StatDevour + 1
+            set zzAIC_StatScan = zzAIC_StatScan + 1
+            call GroupEnumUnitsInRange(affected, GetUnitX(anchor), GetUnitY(anchor), area, null)
+            set score = 0
+            loop
+                set t = FirstOfGroup(affected)
+                exitwhen t == null
+                call GroupRemoveUnit(affected, t)
+                set score = score + zzAIC_DevourValue(t, p, recovery)
+            endloop
+            if score > best then
+                set best = score
+                set zzAIC_TargetX = GetUnitX(anchor)
+                set zzAIC_TargetY = GetUnitY(anchor)
             endif
-        else
-            set ok = true
-            if zzAIC_DevBuffs < 1 then
-                if zzAIC_DevAllyDebuffs < 1 then
-                    set ok = false
-                endif
-            endif
-            if zzAIC_DevDebuffs > zzAIC_DevBuffs then
-                set ok = false
-            endif
-            if zzAIC_DevRisk > 0 then
-                set ok = false
-            endif
-            if ok then
-                set sc = zzAIC_DevBuffs * 10 + zzAIC_DevAllyDebuffs * 10
-                if sc > bn then
-                    set bn = sc
-                    set bx = GetUnitX(t)
-                    set by = GetUnitY(t)
-                endif
-            endif
+            set tried = tried + 1
+            exitwhen tried >= 6
         endif
-        exitwhen bn >= upper
     endloop
-    set zzAIC_TargetX = bx
-    set zzAIC_TargetY = by
-    return bn >= 10
+    call GroupClear(anchors)
+    set anchor = null
+    return best > 0
 endfunction
 
 function zzAIC_FilterRangedEnemy takes nothing returns boolean
@@ -1629,6 +1545,8 @@ function zzAIC_PickBuffAlly takes unit caster, real rng, integer buff1, integer 
     local unit best = null
     local real bestScore = -1000000.0
     local real sc
+    local boolean armor = buff1 == 'BUfa'
+    local real now = TimerGetElapsed(zzAIC_Clock)
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
     set zzAIC_StatScan = zzAIC_StatScan + 1
@@ -1639,13 +1557,19 @@ function zzAIC_PickBuffAlly takes unit caster, real rng, integer buff1, integer 
         call GroupRemoveUnit(g, t)
         if ((t != caster) or (selfok == 1)) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
             if not zzAIC_HasBuff(t, buff1, buff2, buff3) then
-                if zzAIC_HpPct(t) >= 0.30 then
+                if (armor and not IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE) and LoadReal(zzAIC_HT, GetHandleId(t), 202) <= now) or (not armor and zzAIC_HpPct(t) >= 0.30) then
                     set sc = 0.0
                     if IsUnitType(t, UNIT_TYPE_HERO) then
                         set sc = sc + 200.0
                     endif
                     set sc = sc + GetUnitState(t, UNIT_STATE_MAX_LIFE) * 0.01
                     set sc = sc + I2R(GetUnitLevel(t)) * 50.0
+                    if armor then
+                        set sc = sc + (1.0 - zzAIC_HpPct(t)) * 250.0
+                        if IsUnitType(t, UNIT_TYPE_MELEE_ATTACKER) then
+                            set sc = sc + 200.0
+                        endif
+                    endif
                     if sc > bestScore then
                         set bestScore = sc
                         set best = t
@@ -2292,7 +2216,9 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         endif
         set nff = zzAIC_AbilNoFF[i]
         set skip = false
-        if zzAIC_AbilOrder[i] == "rainoffire" then
+        if zzAIC_AbilOrder[i] == "flamestrike" then
+            set maxd = zzAIC_AbilRange[i]
+        elseif zzAIC_AbilOrder[i] == "rainoffire" then
             set maxd = zzAIC_AbilRange[i]
             if (now - LoadReal(zzAIC_HT, GetHandleId(u), 82)) < 0.6 then
                 set skip = true
@@ -2315,7 +2241,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         if not skip then
             set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
             if zzAIC_FindAoe(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i], mc, nff, maxd, zzAIC_AbilStruct[i]) then
-                if zzAIC_DelayCast(u, i, now) then
+                if (zzAIC_AbilOrder[i] != "flamestrike") and zzAIC_DelayCast(u, i, now) then
                     set res = 2
                 else
                 if zzAIC_DoPoint(u, i, zzAIC_TargetX, zzAIC_TargetY) then
@@ -2361,6 +2287,9 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
                     set res = 1
                     if zzAIC_AbilShield[i] == 1 then
                         call zzAIC_Reserve(tgt, now)
+                    elseif zzAIC_AbilOrder[i] == "frostarmor" then
+                        call zzAIC_TrackState(tgt)
+                        call SaveReal(zzAIC_HT, GetHandleId(tgt), 202, now + 0.75)
                     endif
                 else
                     set res = -1
@@ -3208,7 +3137,7 @@ function zzAIC_BuildTable takes nothing returns nothing
     local integer j = 0
     local boolean dup = false
     set zzAIC_AbilCount = 0
-// （此处由生成器插入 287 条技能表赋值，完整内容见第五部分）
+// （此处由生成器插入 289 条技能表赋值，完整内容见第五部分）
     set i = 0
     set zzAIC_AbilBad = 0
     set zzAIC_BadList = ""
@@ -3397,6 +3326,8 @@ function zzAIC_Init takes nothing returns nothing
     local trigger t9
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
+    // Round maps check the installed rules before accepting a match.
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 2)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true
@@ -3503,7 +3434,7 @@ endfunction
     call zzAIC_Init()
 
 ==============================================================================
-【五、技能表（287 条）】
+【五、技能表（289 条）】
 ==============================================================================
 
 // 这些赋值语句由生成器写入 zzAIC_BuildTable() 函数内，
@@ -5567,9 +5498,9 @@ set zzAIC_AbilId[0] = 'AOhw'
     set zzAIC_AbilBuff2[112] = 0
     set zzAIC_AbilBuff3[112] = 0
     set zzAIC_AbilId[113] = 'ACf2'
-    set zzAIC_AbilOrder[113] = "unholyfrenzy"
+    set zzAIC_AbilOrder[113] = "frostarmor"
     set zzAIC_AbilKind[113] = 0
-    set zzAIC_AbilRole[113] = 3
+    set zzAIC_AbilRole[113] = 10
     set zzAIC_AbilRange[113] = 800.0
     set zzAIC_AbilArea[113] = 0.0
     set zzAIC_AbilCd[113] = 5.0
@@ -5582,12 +5513,12 @@ set zzAIC_AbilId[0] = 'AOhw'
     set zzAIC_AbilMinLevel[113] = 0
     set zzAIC_AbilOid[113] = 0
     set zzAIC_AbilBuff[113] = 'BUfa'
-    set zzAIC_AbilBuff2[113] = 'Bfro'
+    set zzAIC_AbilBuff2[113] = 0
     set zzAIC_AbilBuff3[113] = 0
     set zzAIC_AbilId[114] = 'AUfu'
-    set zzAIC_AbilOrder[114] = "unholyfrenzy"
+    set zzAIC_AbilOrder[114] = "frostarmor"
     set zzAIC_AbilKind[114] = 0
-    set zzAIC_AbilRole[114] = 3
+    set zzAIC_AbilRole[114] = 10
     set zzAIC_AbilRange[114] = 800.0
     set zzAIC_AbilArea[114] = 0.0
     set zzAIC_AbilCd[114] = 2.0
@@ -5603,9 +5534,9 @@ set zzAIC_AbilId[0] = 'AOhw'
     set zzAIC_AbilBuff2[114] = 0
     set zzAIC_AbilBuff3[114] = 0
     set zzAIC_AbilId[115] = 'ACfu'
-    set zzAIC_AbilOrder[115] = "unholyfrenzy"
+    set zzAIC_AbilOrder[115] = "frostarmor"
     set zzAIC_AbilKind[115] = 0
-    set zzAIC_AbilRole[115] = 3
+    set zzAIC_AbilRole[115] = 10
     set zzAIC_AbilRange[115] = 800.0
     set zzAIC_AbilArea[115] = 0.0
     set zzAIC_AbilCd[115] = 2.0
@@ -5618,7 +5549,7 @@ set zzAIC_AbilId[0] = 'AOhw'
     set zzAIC_AbilMinLevel[115] = 0
     set zzAIC_AbilOid[115] = 0
     set zzAIC_AbilBuff[115] = 'BUfa'
-    set zzAIC_AbilBuff2[115] = 'Bfro'
+    set zzAIC_AbilBuff2[115] = 0
     set zzAIC_AbilBuff3[115] = 0
     set zzAIC_AbilId[116] = 'Aclf'
     set zzAIC_AbilOrder[116] = "cloud"
@@ -8763,5 +8694,41 @@ set zzAIC_AbilId[0] = 'AOhw'
     set zzAIC_AbilBuff[286] = 0
     set zzAIC_AbilBuff2[286] = 0
     set zzAIC_AbilBuff3[286] = 0
+    set zzAIC_AbilId[287] = 'ACfa'
+    set zzAIC_AbilOrder[287] = "frostarmor"
+    set zzAIC_AbilKind[287] = 0
+    set zzAIC_AbilRole[287] = 3
+    set zzAIC_AbilRange[287] = 800.0
+    set zzAIC_AbilArea[287] = 0.0
+    set zzAIC_AbilCd[287] = 5.0
+    set zzAIC_AbilCost[287] = 40
+    set zzAIC_AbilSelf[287] = 1
+    set zzAIC_AbilNoHero[287] = 0
+    set zzAIC_AbilNoFF[287] = 0
+    set zzAIC_AbilMinHp[287] = 0.0
+    set zzAIC_AbilNeedMana[287] = 0
+    set zzAIC_AbilMinLevel[287] = 0
+    set zzAIC_AbilOid[287] = 0
+    set zzAIC_AbilBuff[287] = 'BUfa'
+    set zzAIC_AbilBuff2[287] = 0
+    set zzAIC_AbilBuff3[287] = 0
+    set zzAIC_AbilId[288] = 'AUfa'
+    set zzAIC_AbilOrder[288] = "frostarmor"
+    set zzAIC_AbilKind[288] = 0
+    set zzAIC_AbilRole[288] = 3
+    set zzAIC_AbilRange[288] = 800.0
+    set zzAIC_AbilArea[288] = 0.0
+    set zzAIC_AbilCd[288] = 2.0
+    set zzAIC_AbilCost[288] = 40
+    set zzAIC_AbilSelf[288] = 1
+    set zzAIC_AbilNoHero[288] = 0
+    set zzAIC_AbilNoFF[288] = 0
+    set zzAIC_AbilMinHp[288] = 0.0
+    set zzAIC_AbilNeedMana[288] = 0
+    set zzAIC_AbilMinLevel[288] = 0
+    set zzAIC_AbilOid[288] = 0
+    set zzAIC_AbilBuff[288] = 'BUfa'
+    set zzAIC_AbilBuff2[288] = 0
+    set zzAIC_AbilBuff3[288] = 0
 
-    set zzAIC_AbilCount = 287
+    set zzAIC_AbilCount = 289

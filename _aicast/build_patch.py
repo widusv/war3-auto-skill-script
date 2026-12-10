@@ -50,7 +50,9 @@ SPEC = [
     ('Ablo', 'bloodlust', 0, 3, 60, 0, 0.0, 0, 0, 0),
     ('Aivs', 'invisibility', 0, 3, 60, 0, 0.0, 0, 0, 0),
     ('Aspl', 'spiritlink', 0, 3, 60, 0, 0.0, 0, 0, 0),
-    ('ACf2', 'unholyfrenzy', 0, 3, 60, 0, 0.0, 0, 0, 0),
+    # Keep old table slots stable. The AUfu family has native autocast.
+    ('ACf2', 'frostarmor', 0, 10, 60, 0, 0.0, 0, 0, 0),
+    ('ACfa', 'frostarmor', 0, 3, 0, 0, 0.0, 0, 0, 0),
     ('Advm', 'devourmagic', 1, 1, 55, 0, 0.0, 0, 0, 852536),
     ('Aclf', 'cloud', 1, 1, 60, 0, 0.0, 0, 0, 852473),
     ('Asta', 'stasistrap', 1, 1, 60, 0, 0.0, 0, 0, 852114),
@@ -120,6 +122,8 @@ for base, order, kind, role, prio, noff, minhp, needmana, minlevel, oid in SPEC:
         targs = r.get('targs1', '') or ''
         raw = (r.get('BuffID1', '') or '').strip().split(',')
         buffs = [x.strip() for x in raw if x.strip()]
+        if order == "frostarmor":
+            buffs = buffs[:1]  # BUfa is armor; Bfro is the slow on the attacker.
         if role == 2 and order != "rejuvenation":
             buffs = []
         while len(buffs) < 3:
@@ -226,6 +230,8 @@ if os.path.exists(CAMP_FILE):
         targs = r0.get('targs1', '') or ''
         raw = (r0.get('BuffID1', '') or '').strip().split(',')
         buffs = [x.strip() for x in raw if x.strip()]
+        if order == "frostarmor":
+            buffs = buffs[:1]  # BUfa is armor; Bfro is the slow on the attacker.
         if role == 2 and order != "rejuvenation":
             buffs = []
         while len(buffs) < 3:

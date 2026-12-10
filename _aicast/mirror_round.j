@@ -140,7 +140,7 @@ function MirrorReport takes nothing returns nothing
     call PauseTimer(meter)
     call PreloadGenClear()
     call PreloadGenStart()
-    call Preload("Round 1. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
+    call Preload("Round 2. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
     call Preload(outcome[1])
     call Preload(outcome[2])
     loop
@@ -176,6 +176,7 @@ function MirrorCheck takes integer lane returns nothing
     local unit u
     local string label = "arena=" + SubString("AB",lane-1,lane)
     local string side
+    local string name
     call GroupEnumUnitsInRect(g,arena[lane],null)
     loop
         set u = FirstOfGroup(g)
@@ -208,7 +209,11 @@ function MirrorCheck takes integer lane returns nothing
             if GetOwningPlayer(u) == Player(1) then
                 set side = "cpu"
             endif
-            set survivors[survivorCount] = label + " " + side + " " + GetUnitName(u) + " hp=" + R2S(GetWidgetLife(u)) + "/" + R2S(GetUnitState(u,UNIT_STATE_MAX_LIFE)) + " mana=" + R2S(GetUnitState(u,UNIT_STATE_MANA)) + "/" + R2S(GetUnitState(u,UNIT_STATE_MAX_MANA))
+            set name = GetUnitName(u)
+            if name == "" or name == null then
+                set name = LoadStr(book,4,GetUnitTypeId(u))
+            endif
+            set survivors[survivorCount] = label + " " + side + " " + name + " type=" + I2S(GetUnitTypeId(u)) + " hp=" + R2S(GetWidgetLife(u)) + "/" + R2S(GetUnitState(u,UNIT_STATE_MAX_LIFE)) + " mana=" + R2S(GetUnitState(u,UNIT_STATE_MANA)) + "/" + R2S(GetUnitState(u,UNIT_STATE_MAX_MANA))
             set survivorCount = survivorCount + 1
             call RemoveSavedInteger(zzAIC_MatchStats,0,GetHandleId(u))
             call PauseUnit(u,true)
@@ -272,6 +277,10 @@ function main takes nothing returns nothing
         call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"本局未开始。请从单人自定义游戏大厅进入，玩家 2 选择电脑（疯狂）。")
         return
     endif
+    if LoadInteger(zzAIC_TypeHT,0,-1) != 2 then
+        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 2 轮补丁，再重开本图。本场不计入。")
+        return
+    endif
     set book = InitHashtable()
     set zzAIC_MatchStats = InitHashtable()
     set settle = CreateTimer()
@@ -279,13 +288,13 @@ function main takes nothing returns nothing
     set arena[1] = Rect(-4096.,0.,4096.,4096.)
     set arena[2] = Rect(-4096.,-4096.,4096.,0.)
     call ReloadGameCachesFromDisk()
-    set cache = InitGameCache("AICMirrorRound1.w3v")
+    set cache = InitGameCache("AICMirrorRound2.w3v")
     set run = GetStoredInteger(cache,"reports","sequence") + 1
     call StoreInteger(cache,"reports","sequence",run)
     if SaveGameCache(cache) then
-        set reportPath = "AICMirror-R1-" + I2S(run) + ".pld"
+        set reportPath = "AICMirror-R2-" + I2S(run) + ".pld"
     else
-        set reportPath = "AICMirror-R1-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
+        set reportPath = "AICMirror-R2-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
     endif
     call SetPlayerHandicap(Player(0),1.)
     call SetPlayerHandicap(Player(1),1.)
@@ -318,7 +327,7 @@ function main takes nothing returns nothing
 endfunction
 
 function config takes nothing returns nothing
-    call SetMapName("恶魔镜像 第1轮")
+    call SetMapName("恶魔镜像 第2轮")
     call SetMapDescription("上 A 下 B，各 12 对 12。玩家 2 请选择电脑（疯狂）。")
     call SetPlayers(2)
     call SetTeams(2)

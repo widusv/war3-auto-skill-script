@@ -1,4 +1,4 @@
-"""Build the Round 1 map using the extracted campaign objects and classic game SLKs."""
+"""Build the Round 2 map using the extracted campaign objects and classic game SLKs."""
 import argparse
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ from mpq_patch import Archive, mpq_hash, crypt_block
 HERE = Path(__file__).resolve().parent
 ROSTERS = ((('nbal', 4), ('n60J', 4), ('ninf', 2), ('u603', 2)),
            (('n603', 6), ('nfel', 3), ('n606', 3)))
-NAME = '恶魔镜像 第1轮'
+NAME = '恶魔镜像 第2轮'
 
 
 def pack(fmt, *args):
@@ -126,9 +126,14 @@ def build(directory, output):
     references = set(re.findall(rb'TRIGSTR_(\d+)',units + members['war3map.w3a']))
     wts = (directory/'war3campaign.wts').read_text(encoding='utf-8-sig')
     strings = {int(idx):value for idx,value in re.findall(r'STRING\s+(\d+)\s*\{(.*?)\}',wts,re.S)}
+    for uid in sorted(selected):
+        token = fields.get(uid, (uid, {}))[1].get('unam', '')
+        match = re.fullmatch(r'TRIGSTR_(\d+)', token)
+        label = strings[int(match[1])].strip() if match else token or uid
+        code.append(f"call SaveStr(book,4,'{uid}',{json.dumps(label, ensure_ascii=False)})")
     members['war3map.wts'] = ''.join(f'STRING {idx}\n{{{strings[idx]}}}\n' for idx in sorted({int(v) for v in references})).encode('utf8')
     members['war3map.w3i'] = map_info()
-    script = (HERE/'mirror_round1.j').read_text(encoding='utf8').replace('//__MIRROR_ROSTER__','\n    '.join(code))
+    script = (HERE/'mirror_round.j').read_text(encoding='utf8').replace('//__MIRROR_ROSTER__','\n    '.join(code))
     members['war3map.j'] = script.encode('utf8')
     members['(listfile)'] = ('\r\n'.join([*members,'(listfile)'])+'\r\n').encode()
     output.parent.mkdir(parents=True,exist_ok=True)

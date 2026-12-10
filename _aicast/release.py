@@ -28,8 +28,13 @@ def git(*args):
     return subprocess.check_output(['git', *args], cwd=ROOT, text=True, encoding='utf-8').strip()
 
 
-def package(tag, commit, directory, notes):
-    payloads = {name: (directory / name).read_bytes() for name in FILES}
+def package(tag, commit, directory, notes, mirror=None):
+    members = FILES
+    if mirror:
+        if not re.fullmatch(r'AICMirror-R[1-9]\d*\.w3x', mirror):
+            raise ValueError('Expected a numbered mirror map filename')
+        members += ('Maps/Test/' + mirror,)
+    payloads = {name: (directory / name).read_bytes() for name in members}
     metadata = dict(version=tag, commit=commit, game='1.27.0.52240',
                     files={name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()})
     payloads['version.json'] = (json.dumps(metadata, ensure_ascii=False, indent=2) + '\n').encode()
@@ -120,13 +125,14 @@ def main():
     parser.add_argument('--commit', default='HEAD')
     parser.add_argument('--source', type=Path, default=ROOT / '自动放技能')
     parser.add_argument('--notes', type=Path, required=True)
+    parser.add_argument('--mirror', help='Include this map from the share Maps/Test directory')
     parser.add_argument('--publish', action='store_true')
     args = parser.parse_args()
     if not re.fullmatch(r'v\d{4}\.\d{2}\.\d{2}\.\d+', args.tag):
         parser.error('Use vYYYY.MM.DD.N')
     commit = git('rev-parse', args.commit + '^{commit}')
     notes = args.notes.read_text(encoding='utf-8-sig')
-    archive = package(args.tag, commit, args.source, notes)
+    archive = package(args.tag, commit, args.source, notes, args.mirror)
     if args.publish:
         GitHub().publish(args.tag, commit, archive, notes)
 

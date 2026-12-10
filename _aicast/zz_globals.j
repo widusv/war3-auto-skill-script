@@ -155,11 +155,6 @@
     integer array      zzAIC_AbilGroundOnly
     integer array      zzAIC_AbilSummon
     boolexpr           zzAIC_FR                           = null
-    integer            zzAIC_DevBuffs                      = 0
-    integer            zzAIC_DevDebuffs                    = 0
-    integer            zzAIC_DevRisk                       = 0
-    integer            zzAIC_DevAllyBuffs                  = 0
-    integer            zzAIC_DevAllyDebuffs                = 0
     real array         zzAIC_AbilExecHp
     integer array      zzAIC_AbilExecLevel
     integer            zzAIC_EnumStruct                     = 0
