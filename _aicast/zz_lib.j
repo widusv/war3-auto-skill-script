@@ -1014,7 +1014,63 @@ function zzAIC_EtherealUpdate takes unit u, integer id returns nothing
 endfunction
 
 
-function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, integer needmana, real minhp, integer minlevel, integer allowstruct, real exechp, integer execlvl, boolean summonOnly, boolean livingOnly returns unit
+// Death Coil has two opposite target masks. Evaluate both in one spatial query.
+// Prefer a genuinely wounded undead ally, but keep attacking when healing adds little.
+function zzAIC_PickCoil takes unit caster, integer i, real now returns unit
+    local group g = zzAIC_G2
+    local player p = GetOwningPlayer(caster)
+    local unit t
+    local unit patient = null
+    local unit enemy = null
+    local real lowest = 1.0
+    local real best = -1000000.0
+    local real pct
+    local real sc
+    call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
+    call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), zzAIC_AbilRange[i], null)
+    loop
+        set t = FirstOfGroup(g)
+        exitwhen t == null
+        call GroupRemoveUnit(g, t)
+        if (t != caster) and (GetWidgetLife(t) >= 0.405) and IsUnitVisible(t, p) and (not IsUnitType(t, UNIT_TYPE_STRUCTURE)) and (not IsUnitType(t, UNIT_TYPE_MECHANICAL)) and (not IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE)) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
+            if (zzAIC_AbilId[i] != 'AUdc') or (not IsUnitType(t, UNIT_TYPE_ANCIENT)) then
+                if IsUnitAlly(t, p) and IsUnitType(t, UNIT_TYPE_UNDEAD) then
+                    if LoadReal(zzAIC_HT, GetHandleId(t), 201) <= now then
+                        set pct = zzAIC_HpPct(t)
+                        if (pct <= 0.55) and (pct < lowest) then
+                            set lowest = pct
+                            set patient = t
+                        endif
+                    endif
+                elseif IsUnitEnemy(t, p) and (not IsUnitType(t, UNIT_TYPE_UNDEAD)) and zzAIC_Expired(t, now) then
+                    set sc = -GetWidgetLife(t) * 0.25
+                    if IsUnitType(t, UNIT_TYPE_HERO) then
+                        set sc = sc + 400.0
+                    endif
+                    if GetUnitState(t, UNIT_STATE_MANA) > 0.0 then
+                        set sc = sc + 60.0
+                    endif
+                    if sc > best then
+                        set best = sc
+                        set enemy = t
+                    endif
+                endif
+            endif
+        endif
+    endloop
+    if patient != null then
+        return patient
+    endif
+    return enemy
+endfunction
+
+function zzAIC_ReserveHeal takes unit target, real now returns nothing
+    call zzAIC_TrackState(target)
+    call SaveReal(zzAIC_HT, GetHandleId(target), 201, now + 0.60)
+endfunction
+
+function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, integer needmana, real minhp, integer minlevel, integer allowstruct, real exechp, integer execlvl, boolean summonOnly returns unit
     local group g = zzAIC_G2
     local unit t
     local unit best = null
@@ -1034,7 +1090,7 @@ function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, integer ne
         exitwhen t == null
         call GroupRemoveUnit(g, t)
         if (zzAIC_NoImmune == 0) or not zzAIC_IsSpellImmune(t) then
-        if ((not summonOnly) or IsUnitType(t, UNIT_TYPE_SUMMONED)) and ((not livingOnly) or (not IsUnitType(t, UNIT_TYPE_UNDEAD))) and zzAIC_Expired(t, now) then
+        if ((not summonOnly) or IsUnitType(t, UNIT_TYPE_SUMMONED)) and zzAIC_Expired(t, now) then
             if (nohero == 0) or (not IsUnitType(t, UNIT_TYPE_HERO)) then
                 set life = GetUnitState(t, UNIT_STATE_LIFE)
                 set okv = false
@@ -1232,6 +1288,7 @@ function zzAIC_PickHeal takes unit caster, integer i returns unit
     local real bestScore = -1000000.0
     local real pct
     local real sc
+    local real now = TimerGetElapsed(zzAIC_Clock)
     local real missing
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
@@ -1241,7 +1298,7 @@ function zzAIC_PickHeal takes unit caster, integer i returns unit
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if ((t != caster) or (selfok == 1)) and (not zzAIC_HasBuff(t, zzAIC_AbilBuff[i], zzAIC_AbilBuff2[i], zzAIC_AbilBuff3[i])) and ((zzAIC_AbilHoly[i] == 0) or (not IsUnitType(t, UNIT_TYPE_UNDEAD))) then
+        if (not IsUnitType(t, UNIT_TYPE_MECHANICAL)) and (LoadReal(zzAIC_HT, GetHandleId(t), 201) <= now) and ((t != caster) or (selfok == 1)) and (not zzAIC_HasBuff(t, zzAIC_AbilBuff[i], zzAIC_AbilBuff2[i], zzAIC_AbilBuff3[i])) and ((zzAIC_AbilHoly[i] == 0) or ((not IsUnitType(t, UNIT_TYPE_UNDEAD)) and (not IsUnitType(t, UNIT_TYPE_ANCIENT)))) then
             set pct = zzAIC_HpPct(t)
             if pct < 0.90 then
                 set missing = GetUnitState(t, UNIT_STATE_MAX_LIFE) - GetUnitState(t, UNIT_STATE_LIFE)
@@ -1843,7 +1900,7 @@ function zzAIC_PickUndead takes unit caster, real rng returns unit
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if IsUnitType(t, UNIT_TYPE_UNDEAD) then
+        if IsUnitType(t, UNIT_TYPE_UNDEAD) and (not IsUnitType(t, UNIT_TYPE_MECHANICAL)) and (not IsUnitType(t, UNIT_TYPE_ANCIENT)) then
             set sc = GetUnitState(t, UNIT_STATE_MAX_LIFE) * 0.1 + I2R(GetUnitLevel(t)) * 20.0
             if sc > bestScore then
                 set bestScore = sc
@@ -1914,7 +1971,9 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
     if role == 0 then
         set zzAIC_NoImmune = zzAIC_AbilNoImmune[i]
         set zzAIC_EnumGround = zzAIC_AbilGroundOnly[i]
-        if zzAIC_AbilOrder[i] == "frostnova" then
+        if zzAIC_AbilOrder[i] == "deathcoil" then
+            set tgt = zzAIC_PickCoil(u, i, now)
+        elseif zzAIC_AbilOrder[i] == "frostnova" then
             set tgt = zzAIC_PickNovaTarget(u, 600.0)
         elseif (zzAIC_AbilId[i] == 'ACtb') or (zzAIC_AbilOid[i] == 852252) then
             set tgt = zzAIC_PickStunTarget(u, zzAIC_AbilRange[i])
@@ -1927,7 +1986,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         elseif zzAIC_AbilShackle[i] == 1 then
             set tgt = zzAIC_PickShackleTarget(u, zzAIC_AbilRange[i])
         else
-            set tgt = zzAIC_PickEnemy(u, zzAIC_AbilRange[i], zzAIC_AbilNoHero[i], zzAIC_AbilNeedMana[i], zzAIC_AbilMinHp[i], zzAIC_AbilMinLevel[i], zzAIC_AbilStruct[i], zzAIC_AbilExecHp[i], zzAIC_AbilExecLevel[i], zzAIC_AbilOrder[i] == "controlmagic", zzAIC_AbilOrder[i] == "deathcoil")
+            set tgt = zzAIC_PickEnemy(u, zzAIC_AbilRange[i], zzAIC_AbilNoHero[i], zzAIC_AbilNeedMana[i], zzAIC_AbilMinHp[i], zzAIC_AbilMinLevel[i], zzAIC_AbilStruct[i], zzAIC_AbilExecHp[i], zzAIC_AbilExecLevel[i], zzAIC_AbilOrder[i] == "controlmagic")
         endif
         if tgt != null then
             if ((zzAIC_AbilShackle[i] == 1) or (zzAIC_AbilAncestral[i] == 1)) and zzAIC_DelayCast(u, i, now) then
@@ -1935,7 +1994,11 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             else
                 if zzAIC_DoTarget(u, i, tgt) then
                     set res = 1
-                    call zzAIC_Reserve(tgt, now)
+                    if (zzAIC_AbilOrder[i] == "deathcoil") and IsUnitAlly(tgt, GetOwningPlayer(u)) then
+                        call zzAIC_ReserveHeal(tgt, now)
+                    else
+                        call zzAIC_Reserve(tgt, now)
+                    endif
                 else
                     set res = -1
                 endif
@@ -2048,6 +2111,9 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         if tgt != null then
             if zzAIC_DoTarget(u, i, tgt) then
                 set res = 1
+                if IsUnitAlly(tgt, GetOwningPlayer(u)) then
+                    call zzAIC_ReserveHeal(tgt, now)
+                endif
             else
                 set res = -1
             endif

@@ -121,7 +121,7 @@ for base, order, kind, role, prio, noff, minhp, needmana, minlevel, oid in SPEC:
             buffs.append('')
         entries.append((prio, aid, order, kind, role, fnum(r.get('Rng1')), fnum(r.get('Area1')),
                         max(fnum(r.get('Cool1')), CD_MIN.get(code, 0.0)), int(fnum(r.get('Cost1'))),
-                        1 if 'self' in targs else 0, 1 if 'nonhero' in targs else 0,
+                        1 if 'self' in targs.split(',') else 0, 1 if 'nonhero' in targs else 0,
                         buffs[0], buffs[1], buffs[2], noff, minhp, needmana, minlevel, oid))
 
 # ---- campaign custom abilities (auto-mapped) ----
@@ -227,7 +227,7 @@ if os.path.exists(CAMP_FILE):
             buffs.append('')
         entries.append((prio - 20, cid, order, kind, role, fnum(r0.get('Rng1')), fnum(r0.get('Area1')),
                         max(fnum(r0.get('Cool1')), CD_MIN.get(base, 0.0)), int(fnum(r0.get('Cost1'))),
-                        1 if 'self' in targs else 0, 1 if 'nonhero' in targs else 0,
+                        1 if 'self' in targs.split(',') else 0, 1 if 'nonhero' in targs else 0,
                         buffs[0], buffs[1], buffs[2], noff, minhp, needmana, minlevel, oid))
         have_ids.add(cid)
         camp_added += 1

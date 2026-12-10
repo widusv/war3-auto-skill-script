@@ -152,7 +152,7 @@ env = dict(GetUnitCurrentOrder=lambda u:851983, GetHandleId=lambda u: u.handle,
     zzAIC_CountUserPlayers=lambda:1, zzAIC_CountEnemies=count_enemies,
     zzAIC_ProcessUnit=lambda u:visits.update([u.handle]),
     zzAIC_Mod=lambda a,b:a%b, R2I=int, I2R=float,
-    UNIT_TYPE_FLYING='flying', UNIT_TYPE_HERO='hero', UNIT_TYPE_UNDEAD='undead', UNIT_TYPE_DEAD='dead',
+    UNIT_TYPE_ANCIENT='ancient', UNIT_TYPE_MECHANICAL='mechanical', UNIT_TYPE_FLYING='flying', UNIT_TYPE_HERO='hero', UNIT_TYPE_UNDEAD='undead', UNIT_TYPE_DEAD='dead',
     UNIT_STATE_LIFE='life', UNIT_STATE_MAX_LIFE='maxlife', UNIT_STATE_MANA='mana', UNIT_STATE_MAX_MANA='maxmana')
 for raw in globals_source.splitlines():
     line=raw.strip()
@@ -770,7 +770,7 @@ print('PASS 128 mixed dispel/devour old/new decisions and coordinates')
 
 # Test real dispatch paths rather than just looking for corrected table fields.
 scenario = Scenario(source)
-scenario.compile('CastOne', 'PickEnemy', 'Expired', 'CastSuccess', 'DelayCast', 'HpPct',
+scenario.compile('CastOne', 'PickEnemy', 'PickCoil', 'Expired', 'CastSuccess', 'DelayCast', 'HpPct',
                  'TypeIndex', 'TryRestore', 'ReissueRecord', 'NearbyEnemies', 'CountEnemies')
 state.clear()
 caster = Unit(12345)
@@ -835,4 +835,60 @@ for row in abilities:
         orders.clear()
         assert scenario.call('CastOne', caster, row['i'], 100.) == 1 and orders == [row['i']]
 print('PASS Lightning Shield ground target and Water Elemental immediate order')
+
+# 10 simulated minutes, not engine time: two casters act in the same processing
+# slice. Alternate crisis/no crisis, and include illegal decoys every round.
+scenario = Scenario(source)
+scenario.compile('CastOne', 'PickCoil', 'PickHeal', 'HasBuff', 'HpPct', 'Expired',
+                 'Reserve', 'ReserveHeal', 'TrackState', 'CleanupState', 'Ready')
+state.clear()
+ability_rows = {row['id']:row for row in data}
+assert ability_rows['AUdc']['self'] == 0 and ability_rows['ACdc']['self'] == 0
+holy = next(r for r in data if r['order'] == 'holybolt')
+assert holy['self'] == 0 and ability_rows['Arej']['self'] == 1
+for i, (order, aid, role) in enumerate((('deathcoil', 'AUdc', 0), ('rejuvenation', 'Arej', 2), ('holybolt', holy['id'], 2))):
+    for array, value in dict(AbilId=aid, AbilOrder=order, AbilRole=role, AbilRange=600.,
+                             AbilHoly=int(i==2), AbilSelf=int(i==1)).items():
+        scenario.env['zzAIC_' + array][i] = value
+caster1, caster2 = Unit(31), Unit(32)
+patient, backup = Unit(40, undead=True), Unit(41, undead=True)
+living = Unit(42, owner=1, life=200.)
+mechanical, ancient, asleep = [Unit(i, undead=True, life=20.) for i in (43,44,45)]
+mechanical.mechanical = True
+ancient.ancient = True
+asleep.sleeping = True
+for unit in (caster1, caster2): unit.life=unit.maxlife
+scenario.units = [caster1, caster2, mechanical, ancient, asleep, patient, backup, living]
+selected = []
+scenario.env['zzAIC_DoTarget'] = lambda u, i, t:selected.append(t) or True
+for second in range(0, 600, 3):
+    now = 100. + second
+    scenario.now = now
+    crisis = second % 6 == 0
+    patient.life, backup.life = (200., 500.) if crisis else (850., 900.)
+    before = scenario.counts['range_scans']
+    assert scenario.call('CastOne', caster1, 0, now) == 1
+    assert selected[-1] is (patient if crisis else living)
+    assert scenario.call('CastOne', caster2, 0, now) == (1 if crisis else 0)
+    if crisis:
+        assert selected[-1] is backup
+        assert load('units', patient.handle, 200) == 0  # no attack reservation from a heal
+        assert scenario.call('PickCoil', caster1, 0, now+.59) is living
+        assert scenario.call('PickCoil', caster1, 0, now+.60) is patient
+    assert scenario.counts['range_scans'] - before == (4 if crisis else 2)
+print('PASS 600 simulated seconds / 400 Death Coil attempts: 200 crisis heals, 100 attacks, 100 reserved-enemy skips')
+scenario.now += 3.
+patient.life = 100.
+backup.life = 400.
+scenario.units = [caster1, caster2, mechanical, patient, backup]
+assert scenario.call('CastOne', caster1, 1, scenario.now) == 1 and selected[-1] is patient
+assert scenario.call('CastOne', caster2, 1, scenario.now) == 1 and selected[-1] is backup
+scenario.now += 1.
+scenario.env['zzAIC_DoTarget'] = lambda *args:False
+assert scenario.call('CastOne', caster1, 1, scenario.now) == -1
+assert load('units', patient.handle, 201) < scenario.now
+caster1.life = 50.
+scenario.units = [caster1, mechanical, ancient, patient]
+assert scenario.call('PickHeal', caster1, 2) is None
+print('PASS shared heal reservations, rejected casts, Holy Light notself and organic targets')
 print('All offline checks passed. Native-call counts are workload measurements, not FPS results.')
