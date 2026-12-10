@@ -600,7 +600,7 @@ function zzAIC_PickShackleTarget takes unit caster, real rng returns unit
     return best
 endfunction
 
-function zzAIC_CountEnemiesNoBuff takes player p, real x, real y, real r, integer b returns integer
+function zzAIC_ShouldHowl takes player p, real x, real y, real r, integer b returns boolean
     local group g = zzAIC_G3
     local unit t
     local integer n = 0
@@ -612,11 +612,15 @@ function zzAIC_CountEnemiesNoBuff takes player p, real x, real y, real r, intege
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if GetUnitAbilityLevel(t, b) <= 0 then
+        if not IsUnitType(t, UNIT_TYPE_DEAD) and not IsUnitHidden(t) and (GetUnitAbilityLevel(t, b) <= 0) then
             set n = n + 1
+            if n == 2 then
+                call GroupClear(g)
+                return true
+            endif
         endif
     endloop
-    return n
+    return false
 endfunction
 
 
@@ -1248,12 +1252,12 @@ function zzAIC_PickNovaTarget takes unit caster, real rng returns unit
     set zzAIC_Player = GetOwningPlayer(caster)
     call GroupClear(g)
     set zzAIC_StatScan = zzAIC_StatScan + 1
-    call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng + 64.0, zzAIC_FE)
+    call GroupEnumUnitsInRange(g, GetUnitX(caster), GetUnitY(caster), rng, zzAIC_FE)
     loop
         set t = FirstOfGroup(g)
         exitwhen t == null
         call GroupRemoveUnit(g, t)
-        if zzAIC_Expired(t, now) then
+        if (not IsUnitType(t, UNIT_TYPE_MECHANICAL)) and zzAIC_Expired(t, now) then
             if IsUnitType(t, UNIT_TYPE_HERO) then
                 if hero == null then
                     set hero = t
@@ -1557,30 +1561,55 @@ function zzAIC_CountTargets takes player p, real x, real y, real r, integer allo
 endfunction
 
 function zzAIC_ImmolationUpdate takes unit u, integer id returns nothing
-    local integer state
-    local integer near
+    local real radius = 220.0
+    local group g = zzAIC_G3
+    local unit t
+    local boolean active
+    local boolean wanted = false
+    local string order = "unimmolation"
     if (GetUnitAbilityLevel(u, 'A62E') <= 0) and (GetUnitAbilityLevel(u, 'ACim') <= 0) then
+        if GetUnitAbilityLevel(u, 'AEim') <= 0 then
+            return
+        endif
+        set radius = 160.0
+    endif
+    set active = LoadInteger(zzAIC_HT, id, 92) == 1
+    if GetUnitState(u, UNIT_STATE_MANA) >= 25.0 then
+        set zzAIC_Player = GetOwningPlayer(u)
+        set zzAIC_EnumGround = 1
+        set zzAIC_SkipImmune = 1
+        call GroupClear(g)
+        set zzAIC_StatScan = zzAIC_StatScan + 1
+        call GroupEnumUnitsInRange(g, GetUnitX(u), GetUnitY(u), radius, zzAIC_FE)
+        set zzAIC_EnumGround = 0
+        set zzAIC_SkipImmune = 0
+        loop
+            set t = FirstOfGroup(g)
+            exitwhen t == null
+            call GroupRemoveUnit(g, t)
+            if not IsUnitType(t, UNIT_TYPE_MECHANICAL) then
+                set wanted = true
+                exitwhen true
+            endif
+        endloop
+        call GroupClear(g)
+    endif
+    if wanted == active then
         return
     endif
-    set state = LoadInteger(zzAIC_HT, id, 92)
-    set near = zzAIC_NearbyEnemies(u, 320.0)
-    if state == 0 then
-        if (near >= 1) and (GetUnitState(u, UNIT_STATE_MANA) >= 25.0) then
-            set zzAIC_SelfIssue = true
-            call IssueImmediateOrder(u, "immolation")
-            call zzAIC_ReissueRecord(u, id)
-            set zzAIC_SelfIssue = false
+    if wanted then
+        set order = "immolation"
+    endif
+    set zzAIC_SelfIssue = true
+    if IssueImmediateOrder(u, order) then
+        if wanted then
             call SaveInteger(zzAIC_HT, id, 92, 1)
-        endif
-    else
-        if (near == 0) or (GetUnitState(u, UNIT_STATE_MANA) < 25.0) then
-            set zzAIC_SelfIssue = true
-            call IssueImmediateOrder(u, "immolation")
-            call zzAIC_ReissueRecord(u, id)
-            set zzAIC_SelfIssue = false
+        else
             call SaveInteger(zzAIC_HT, id, 92, 0)
         endif
+        call zzAIC_ReissueRecord(u, id)
     endif
+    set zzAIC_SelfIssue = false
 endfunction
 
 
@@ -1974,7 +2003,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         if zzAIC_AbilOrder[i] == "deathcoil" then
             set tgt = zzAIC_PickCoil(u, i, now)
         elseif zzAIC_AbilOrder[i] == "frostnova" then
-            set tgt = zzAIC_PickNovaTarget(u, 600.0)
+            set tgt = zzAIC_PickNovaTarget(u, zzAIC_AbilRange[i])
         elseif (zzAIC_AbilId[i] == 'ACtb') or (zzAIC_AbilOid[i] == 852252) then
             set tgt = zzAIC_PickStunTarget(u, zzAIC_AbilRange[i])
         elseif zzAIC_AbilShield[i] == 1 then
@@ -2168,7 +2197,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         endif
             endif
     elseif role == 5 then
-        set r2 = zzAIC_AbilArea[i] + 70.0
+        set r2 = zzAIC_AbilArea[i]
         if r2 < 50.0 then
             set r2 = 50.0
         endif
@@ -2198,7 +2227,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             endif
         endif
     elseif role == 8 then
-        if zzAIC_CountEnemiesNoBuff(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), zzAIC_AbilArea[i], zzAIC_AbilBuff[i]) >= 2 then
+        if zzAIC_ShouldHowl(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), zzAIC_AbilArea[i], zzAIC_AbilBuff[i]) then
             if zzAIC_DoImmediate(u, i) then
                 set res = 1
             else

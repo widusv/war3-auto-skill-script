@@ -119,6 +119,27 @@ function Get-ArcFileSize([string]$ArchivePath, [string]$Name) {
     return [int](Get-BlockEntry $bt $idx).Size
 }
 
+# Patched scripts are stored uncompressed. Use their marker for upgrades and
+# read the bytes back after writing, including installation of an older release.
+function Get-PatchedScript([string]$ArchivePath) {
+    $arc = Open-Arc $ArchivePath
+    $ht = Get-Table $arc $arc.HPos $arc.HCount '(hash table)'
+    $bt = Get-Table $arc $arc.BPos $arc.BCount '(block table)'
+    $idx = Find-Entry $arc $ht 'Scripts\Blizzard.j'
+    if ($idx -lt 0) { return $null }
+    $entry = Get-BlockEntry $bt $idx
+    if (($entry.Flags -band 0x00030300) -ne 0) { return $null }
+    $bytes = New-Object byte[] $entry.Size
+    [Array]::Copy($arc.Bytes, $arc.Base + $entry.Pos, $bytes, 0, $entry.Size)
+    return ,$bytes
+}
+
+function Get-Sha256([byte[]]$Bytes) {
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($hasher.ComputeHash($Bytes)) }
+    finally { $hasher.Dispose() }
+}
+
 function Set-ArcFile([string]$ArchivePath, [string]$Name, [byte[]]$Payload) {
     $arc = Open-Arc $ArchivePath
     $ht = Get-Table $arc $arc.HPos $arc.HCount '(hash table)'
@@ -226,16 +247,26 @@ foreach ($a in $archives) {
     $bak = Join-Path $BackupDir "$a.bak"
     if (-not (Test-Path $bak)) { Copy-Item $path $bak -Force; Write-Host "已备份：$a -> backup\$a.bak" }
 
-    # version check on Blizzard.j (only reads the uncompressed size field)
+    # Accept the 1.27b base or a recognized zzAICast installation for rollback.
     $curSize = Get-ArcFileSize $path 'Scripts\Blizzard.j'
     if ($curSize -lt 0) { Write-Host "警告：$a 里没有脚本，跳过"; continue }
-    if ($curSize -ne 451847 -and $curSize -ne $blizz.Length) {
+    $current = Get-PatchedScript $path
+    $knownPatch = $current -and [Text.Encoding]::ASCII.GetString($current).Contains('// zzAICast globals')
+    if ($curSize -ne 451847 -and -not $knownPatch) {
         Write-Host ("警告：$a 里的 Blizzard.j 大小是 $curSize，不是预期的 451847（1.27b）。" ) -ForegroundColor Yellow
         Write-Host '如果你不是 1.27b，继续安装可能出问题。' -ForegroundColor Yellow
         $ans = Read-Host '继续？(y/n)'
         if ($ans -ne 'y') { continue }
     }
+    if ($current -and ((Get-Sha256 $current) -eq (Get-Sha256 $blizz))) {
+        Write-Host "已是此版本：$a"
+        continue
+    }
     Set-ArcFile $path 'Scripts\Blizzard.j' $blizz
+    $verified = Get-PatchedScript $path
+    if (-not $verified -or ((Get-Sha256 $verified) -ne (Get-Sha256 $blizz))) {
+        throw "写入后校验失败：$a，可从 backup 恢复"
+    }
     Write-Host "已写入 $a : Scripts\Blizzard.j"
 
     if ($slk) {

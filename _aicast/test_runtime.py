@@ -440,6 +440,7 @@ class Scenario:
             IsUnitEnemy=lambda unit, player:unit.owner == 1 - player,
             IsUnitAlly=lambda unit, player:unit.owner == player,
             IsUnitVisible=lambda unit, player:getattr(unit, 'visible', True),
+            IsUnitHidden=lambda unit:getattr(unit, 'hidden', False),
             UnitIsSleeping=lambda unit:getattr(unit, 'sleeping', False),
             IsUnitType=self.is_unit_type,
             SquareRoot=math.sqrt,
@@ -456,7 +457,7 @@ class Scenario:
     @staticmethod
     def is_unit_type(unit, kind):
         if kind == 'dead':
-            return unit.life < .405
+            return getattr(unit, 'dead', unit.life < .405)
         return getattr(unit, kind, False)
 
     def compile(self, *names):
@@ -891,4 +892,216 @@ caster1.life = 50.
 scenario.units = [caster1, mechanical, ancient, patient]
 assert scenario.call('PickHeal', caster1, 2) is None
 print('PASS shared heal reservations, rejected casts, Holy Light notself and organic targets')
+
+# Full-table coverage: run the generated initializer (including campaign flags)
+# and actual JASS decision / dispatch functions. Only engine natives are mocked.
+def catalog_scenario(version):
+    sim = Scenario(version)
+    generated = (root / 'Blizzard_patched.j').read_text(encoding='utf-8')
+    sim.orders = []
+    sim.accept = True
+    def record(kind):
+        def issue(unit, order, *target):
+            sim.orders.append((kind, order, target))
+            return sim.accept
+        return issue
+    for kind in ('Target', 'Point', 'Immediate'):
+        for suffix in ('', 'ById'):
+            sim.env['Issue' + kind + 'Order' + suffix] = record(kind)
+    sim.env.update(OrderId=lambda name:1, I2S=str, GetUnitLevel=lambda unit:7,
+                   GetUnitCurrentOrder=lambda unit:851983, zzAIC_DryRun=False)
+    compile_jass('zzAIC_BuildTable', sim.env, generated)
+    sim.call('BuildTable')
+    todo = ['TryCast', 'ImmolationUpdate']
+    seen = set()
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        sim.compile(name)
+        todo.extend(re.findall(r'\bzzAIC_(\w+)\(', body('zzAIC_' + name, version)))
+    return sim
+
+
+def reset_case(sim, row):
+    state.clear()
+    sim.orders.clear()
+    sim.accept = True
+    sim.now = 100.
+    sim.env['zzAIC_StateHead'] = sim.env['zzAIC_StateCount'] = sim.env['zzAIC_StateCursor'] = 0
+    caster = Unit(10000, life=240.)
+    caster.buffs[row['id']] = 1
+    caster.mana = 1000.
+    sim.units = [caster]
+    return caster
+
+
+def decide(sim, caster, advance=0.):
+    sim.now += advance
+    sim.env['zzAIC_NearCount'] = 0  # ProcessUnit resets the per-unit scratch cache
+    return sim.call('TryCast', caster, caster.handle, sim.now)
+
+
+sim = catalog_scenario(source)
+assert sim.env['zzAIC_AbilCount'] == len(data)
+damage_orders = set('chainlightning deathcoil fingerofdeath firebolt forkedlightning frostnova manaburn thunderbolt blizzard breathoffire breathoffrost carrionswarm clusterrockets flamestrike impale monsoon rainofchaos rainoffire shockwave acidbomb entanglingroots shadowstrike soulburn fanofknives stomp thunderclap aerialshackles'.split())
+for row in data:
+    i, order = row['i'], row['order']
+    caster = reset_case(sim, row)
+    # Nothing in this world except the caster: an expired combat hint cannot
+    # make TryCast find a fight. A never-held spell and a cooldown are ineligible.
+    assert not decide(sim, caster) and not sim.orders, row
+    caster.buffs.clear()
+    assert not sim.call('Ready', caster, caster.handle, i, 1000, sim.now)
+    caster.buffs[row['id']] = 1
+    save('units', caster.handle, 2000 + i, sim.now + 1.)
+    assert not sim.call('Ready', caster, caster.handle, i, 1000, sim.now)
+    if row['cost']:
+        assert not sim.call('Ready', caster, caster.handle, i, row['cost'] - 1, sim.now + 2.)
+    assert sim.call('Ready', caster, caster.handle, i, 1000, sim.now + 2.) == (row['role'] != 10)
+    # Deliberately create legal targets for specialized policies rather than
+    # count dispatch to a stub selector as a successful test.
+    distance = 420. if order == 'rainoffire' else 210. if row['role'] == 1 else 80.
+    if row['noff'] and row['role'] == 1:
+        distance = max(distance, row['area'] + 8.)
+    enemies = [Unit(n + 1, owner=1, x=distance + n, life=1400.) for n in range(5)]
+    for enemy in enemies:
+        enemy.maxlife = 1600.
+        enemy.summoned = True
+        enemy.buffs.update(Bblo=1, Binf=1)
+    enemies[-1].flying = True
+    allies = [Unit(21, x=-310., life=200.), Unit(22, x=-300., life=0.)]
+    allies[0].buffs.update(Bcri=1, Bslo=1)
+    if order in ('unholyfrenzy', 'spiritlink'):
+        allies[0].life = 800.
+    if order == 'lightningshield':
+        allies[0].x = 240.
+    if order == 'roar':
+        allies[0].x = 10.
+    if order == 'cloud':
+        enemies[-1].structure = True
+    sim.units.extend(enemies + allies)
+    decide(sim, caster, 3.)
+    if not sim.orders:
+        decide(sim, caster, 1.5)  # delayed AOE / shackle / resurrection
+    if row['role'] == 10 or order == 'immolation':
+        assert not sim.orders, row
+        if order == 'immolation':
+            sim.call('ImmolationUpdate', caster, caster.handle)
+            assert sim.orders == [('Immediate', 'immolation', ())], row
+        continue
+    assert len(sim.orders) == 1, (row, sim.orders)
+    kind, token, target = sim.orders[0]
+    assert kind == ('Target', 'Point', 'Immediate')[row['kind']] and token == (row['oid'] or order), (row, sim.orders)
+    if kind == 'Target':
+        if order == 'ancestralspirit':
+            assert target == (allies[1],)
+        elif row['role'] in (2, 3):
+            assert target[0].owner == 0 and target[0].life > 0., row
+        else:
+            assert target[0] in enemies, row
+    elif kind == 'Point' and row['role'] == 1:
+        candidates = sim.units if order in ('disenchant', 'devourmagic') else enemies
+        assert target in [(unit.x, unit.y) for unit in candidates if unit.life > 0.], row
+    if order in damage_orders:
+        for invalid in ('corpse', 'sleeping', 'immune', 'far'):
+            caster = reset_case(sim, row)
+            for enemy in enemies:
+                enemy.life = 0. if invalid == 'corpse' else 1400.
+                enemy.sleeping = invalid == 'sleeping'
+                enemy.magic_immune = invalid == 'immune'
+                enemy.x = 2000. if invalid == 'far' else distance
+            sim.units.extend(enemies)
+            # Force a fresh positive combat hint so the selector itself is tested.
+            save('units', caster.handle, 502, sim.now)
+            save('units', caster.handle, 503, 5)
+            decide(sim, caster)
+            decide(sim, caster, 1.5)
+            assert not sim.orders, (row, invalid, sim.orders)
+print(f'PASS full table: {len(data)} variants / {len(set(r["order"] for r in data))} orders; {sum(r["order"] in damage_orders for r in data)} offensive variants x 4 invalid scenes')
+
+# Reproduce the reported sequence rather than merely checking a death predicate.
+# A fresh caster arrives while the 900-radius combat hint still says enemies.
+prior = subprocess.check_output(['git', 'show', 'a664ffb:_aicast/zz_lib.j'], text=True, encoding='utf-8')
+old_sim = catalog_scenario(prior)
+for row in (r for r in data if r['order'] == 'howlofterror'):
+    for model in (old_sim, sim):
+        for condition in ('zero', 'dead_flag', 'hidden', 'removed', 'buffed', 'far', 'sleep', 'immune', 'one', 'two'):
+            caster = reset_case(model, row)
+            foes = [Unit(h, owner=1, x=60.) for h in (771, 772)]
+            model.units.extend(foes)
+            assert decide(model, caster)
+            for foe in foes:
+                if condition == 'zero': foe.life = 0.
+                if condition == 'dead_flag': foe.dead = True
+                if condition == 'hidden': foe.hidden = True
+                if condition == 'removed': foe.type = 0
+                if condition == 'buffed': foe.buffs['BNht'] = 1
+                if condition == 'far': foe.x = row['area'] + 30.
+                if condition == 'sleep': foe.sleeping = True
+                if condition == 'immune': foe.magic_immune = True
+            if condition == 'one': foes[1].life = 0.
+            for handle in range(10001, 10005):
+                passer = Unit(handle)
+                passer.buffs[row['id']] = 1
+                save('units', handle, 502, model.now)
+                save('units', handle, 503, 2)
+                cast = decide(model, passer)
+                assert cast == (condition == 'two' or model is old_sim and condition in ('dead_flag', 'hidden')), (row, condition)
+print('PASS howl: 4 variants, 10 scenes, four successive passers, previous and current selectors')
+
+for row in (r for r in data if r['order'] == 'frostnova' or r['role'] == 5):
+    for model in (old_sim, sim):
+        caster = reset_case(model, row)
+        nova = row['order'] == 'frostnova'
+        foes = [Unit(h, owner=1, x=750. if nova else row['area'] + 50.) for h in (772, 774)]
+        model.units.extend(foes)
+        assert decide(model, caster) == (model is sim if nova else model is old_sim), row
+        if nova:
+            for foe in foes: foe.mechanical = True
+            assert not decide(model, caster, 60.)
+
+for row in (r for r in data if r['order'] == 'immolation'):
+    caster = reset_case(sim, row)
+    foe = Unit(772, owner=1, x=row['area'] - 1.)
+    sim.units.append(foe)
+    for attr in ('mechanical', 'magic_immune', 'flying', 'sleeping'):
+        setattr(foe, attr, True)
+        sim.call('ImmolationUpdate', caster, caster.handle)
+        setattr(foe, attr, False)
+    assert not sim.orders
+    sim.accept = False
+    sim.call('ImmolationUpdate', caster, caster.handle)
+    assert load('units', caster.handle, 92) == 0
+    sim.accept = True
+    sim.call('ImmolationUpdate', caster, caster.handle)
+    foe.x += 2.
+    sim.call('ImmolationUpdate', caster, caster.handle)
+    sim.call('ImmolationUpdate', caster, caster.handle)
+    assert [o[1] for o in sim.orders] == ['immolation', 'immolation', 'unimmolation']
+
+# Repeat the same reproducible 30-game-minute encounter before/after. Fixed
+# processing cadence; engine effects and frame time are intentionally not modeled.
+for model in (old_sim, sim):
+    rows = [next(r for r in data if r['order'] == order) for order in
+            ('howlofterror', 'stomp', 'frostnova', 'shockwave', 'chainlightning', 'shadowstrike')]
+    reset_case(model, rows[0])
+    casters = [Unit(9000 + h, x=h % 8 * 2.) for h in range(48)]
+    for h, caster in enumerate(casters):
+        caster.type = 2000 + h % len(rows)
+        caster.buffs[rows[h % len(rows)]['id']] = 1
+    foes = [Unit(h + 1, owner=1) for h in range(96)]
+    model.units = casters + foes
+    model.counts.clear()
+    for tick in range(1200):
+        model.now = 100. + tick * 1.5
+        phase = tick % 40 // 10
+        for h, foe in enumerate(foes):
+            foe.life = 0. if phase == 2 else 800.
+            foe.x = (100., 310., 100., 750.)[phase] + h % 8
+            foe.y = h % 12
+        for caster in casters: decide(model, caster)
+    print(f'DENSE {"new" if model is sim else "old"}: 1800 simulated seconds, 48 casters/96 enemies, {len(model.orders)} orders, {dict(model.counts)}')
+
 print('All offline checks passed. Native-call counts are workload measurements, not FPS results.')
