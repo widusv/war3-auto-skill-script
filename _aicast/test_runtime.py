@@ -451,7 +451,7 @@ class Scenario:
             zzAIC_CountUserPlayers=lambda:1,
             zzAIC_TryPossess=lambda *args:False,
         )
-        for kind in ('structure', 'flying', 'magic_immune', 'summoned', 'melee_attacker'):
+        for kind in ('structure', 'flying', 'magic_immune', 'summoned', 'melee_attacker', 'ranged_attacker'):
             self.env['UNIT_TYPE_' + kind.upper()] = kind
         self.compile('FilterEnemy', 'FilterAlly')
         self.env['zzAIC_FE'] = self.env['zzAIC_FilterEnemy']
@@ -1013,6 +1013,8 @@ for row in data:
         distance = max(distance, row['area'] + 8.)
     enemies = [Unit(n + 1, owner=1, x=distance + n, life=1400.) for n in range(5)]
     for enemy in enemies:
+        if row['role'] == 8:
+            enemy.melee_attacker = True
         enemy.maxlife = 1600.
         enemy.summoned = True
         enemy.buffs.update(Bblo=1, Binf=1)
@@ -1079,8 +1081,11 @@ for row in (r for r in data if r['order'] == 'howlofterror'):
         for condition in ('zero', 'dead_flag', 'hidden', 'removed', 'buffed', 'far', 'sleep', 'immune', 'one', 'two'):
             caster = reset_case(model, row)
             foes = [Unit(h, owner=1, x=60.) for h in (771, 772)]
+            for foe in foes:
+                foe.melee_attacker = True
             model.units.extend(foes)
             assert decide(model, caster)
+            model.now += 4.
             for foe in foes:
                 if condition == 'zero': foe.life = 0.
                 if condition == 'dead_flag': foe.dead = True
@@ -1097,8 +1102,37 @@ for row in (r for r in data if r['order'] == 'howlofterror'):
                 save('units', handle, 502, model.now)
                 save('units', handle, 503, 2)
                 cast = decide(model, passer)
-                assert cast == (condition == 'two' or model is old_sim and condition in ('dead_flag', 'hidden')), (row, condition)
+                assert cast == (condition == 'two' and (model is old_sim or handle == 10001) or model is old_sim and condition in ('dead_flag', 'hidden')), (row, condition)
 print('PASS howl: 4 variants, 10 scenes, four successive passers, previous and current selectors')
+
+# Target identity, coverage fraction, mana threshold and failed-order rollback.
+row = next(r for r in data if r['id'] == 'Acht')
+caster = reset_case(sim, row)
+caster.life = 900.
+foes = [Unit(h, owner=1, x=90.) for h in range(1, 7)]
+for foe in foes:
+    foe.melee_attacker = True
+sim.units += foes
+howl = lambda: sim.call('TryHowl', caster, row['i'], sim.now)
+for foe in foes[2:]: foe.buffs['BNht'] = 1
+assert howl() == 0  # Two new threats among six already mostly covered.
+sim.call('NoTarget', caster.handle, row['i'], sim.now)
+assert load('units',caster.handle,3000 + row['i']) == sim.now + 3.
+sim.units = [caster, *foes[:2]]
+caster.mana = 100.
+assert howl() == 0
+sim.units.append(foes[2]); foes[2].buffs.clear()
+sim.accept = False
+assert howl() == -1
+sim.accept = True
+assert howl() == 1 and howl() == 0
+sim.units = [caster, *foes[3:]]
+for foe in foes[3:]: foe.buffs.clear()
+assert howl() == 1  # Different enemies in the same place still qualify.
+sim.now += 4.
+for foe in foes[3:]: foe.melee_attacker = False
+assert howl() == 0  # Non-attackers cannot justify an attack-damage debuff.
+print('PASS Howl cost, existing coverage, failed orders, early cleanse and fresh arrivals')
 
 for row in (r for r in data if r['order'] == 'frostnova' or r['role'] == 5):
     for model in (old_sim, sim):
@@ -1132,7 +1166,8 @@ for row in (r for r in data if r['order'] == 'immolation'):
 
 # Repeat the same reproducible 30-game-minute encounter before/after. Fixed
 # processing cadence; engine effects and frame time are intentionally not modeled.
-for model in (old_sim, sim):
+round3 = catalog_scenario(subprocess.check_output(['git','show','8cc8414:_aicast/zz_lib.j'],text=True,encoding='utf8'))
+for label, model in [('old',old_sim), ('R3',round3), ('current',sim)]:
     rows = [next(r for r in data if r['order'] == order) for order in
             ('howlofterror', 'stomp', 'frostnova', 'shockwave', 'chainlightning', 'shadowstrike')]
     reset_case(model, rows[0])
@@ -1141,6 +1176,8 @@ for model in (old_sim, sim):
         caster.type = 2000 + h % len(rows)
         caster.buffs[rows[h % len(rows)]['id']] = 1
     foes = [Unit(h + 1, owner=1) for h in range(96)]
+    for foe in foes:
+        foe.melee_attacker = True
     model.units = casters + foes
     model.counts.clear()
     for tick in range(1200):
@@ -1151,6 +1188,6 @@ for model in (old_sim, sim):
             foe.x = (100., 310., 100., 750.)[phase] + h % 8
             foe.y = h % 12
         for caster in casters: decide(model, caster)
-    print(f'DENSE {"new" if model is sim else "old"}: 1800 simulated seconds, 48 casters/96 enemies, {len(model.orders)} orders, {dict(model.counts)}')
+    print(f'DENSE {label}: 1800 simulated seconds, 48 casters/96 enemies, {len(model.orders)} orders, {dict(model.counts)}')
 
 print('All offline checks passed. Native-call counts are workload measurements, not FPS results.')

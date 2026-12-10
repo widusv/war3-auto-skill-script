@@ -726,30 +726,6 @@ function zzAIC_PickShackleTarget takes unit caster, real rng returns unit
     return best
 endfunction
 
-function zzAIC_ShouldHowl takes player p, real x, real y, real r, integer b returns boolean
-    local group g = zzAIC_G3
-    local unit t
-    local integer n = 0
-    set zzAIC_Player = p
-    call GroupClear(g)
-    set zzAIC_StatScan = zzAIC_StatScan + 1
-    call GroupEnumUnitsInRange(g, x, y, r, zzAIC_FE)
-    loop
-        set t = FirstOfGroup(g)
-        exitwhen t == null
-        call GroupRemoveUnit(g, t)
-        if not IsUnitType(t, UNIT_TYPE_DEAD) and not IsUnitHidden(t) and (GetUnitAbilityLevel(t, b) <= 0) then
-            set n = n + 1
-            if n == 2 then
-                call GroupClear(g)
-                return true
-            endif
-        endif
-    endloop
-    return false
-endfunction
-
-
 function zzAIC_CountAlliesNoBuff takes player p, real x, real y, real r, integer b returns integer
     local group g = zzAIC_G3
     local unit t
@@ -1975,6 +1951,75 @@ function zzAIC_DoImmediate takes unit u, integer i returns boolean
     return ok
 endfunction
 
+// Share a short coverage window across this owner's howlers. Keyed by enemy,
+// so moving into an old cast location never makes a fresh target wait.
+function zzAIC_TryHowl takes unit u, integer i, real now returns integer
+    local group g = zzAIC_G3
+    local group fresh = zzAIC_G2
+    local player p = GetOwningPlayer(u)
+    local integer key = 220 + GetPlayerId(p)
+    local integer needed = 2
+    local boolean uncovered
+    local integer allThreats = 0
+    local integer threats = 0
+    local integer result = 0
+    local unit t
+    local real x = GetUnitX(u)
+    local real y = GetUnitY(u)
+    local real dx
+    local real dy
+    if GetUnitState(u, UNIT_STATE_MANA) < 2 * zzAIC_AbilCost[i] and zzAIC_HpPct(u) >= zzAIC_PANIC_HP then
+        set needed = 3
+    endif
+    set zzAIC_Player = p
+    call GroupClear(g)
+    call GroupClear(fresh)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
+    call GroupEnumUnitsInRange(g, x, y, zzAIC_AbilArea[i], zzAIC_FE)
+    loop
+        set t = FirstOfGroup(g)
+        exitwhen t == null
+        call GroupRemoveUnit(g, t)
+        if not IsUnitType(t, UNIT_TYPE_DEAD) and not IsUnitHidden(t) then
+            if IsUnitType(t, UNIT_TYPE_MELEE_ATTACKER) or IsUnitType(t, UNIT_TYPE_RANGED_ATTACKER) then
+                set uncovered = GetUnitAbilityLevel(t, zzAIC_AbilBuff[i]) == 0 and LoadReal(zzAIC_HT, GetHandleId(t), key) <= now
+                if uncovered then
+                    call GroupAddUnit(fresh, t)
+                endif
+                set dx = GetUnitX(t) - x
+                set dy = GetUnitY(t) - y
+                if dx*dx + dy*dy <= 102400.0 or GetUnitCurrentOrder(t) == zzAIC_OID_ATTACK then
+                    set allThreats = allThreats + 1
+                    if uncovered then
+                        set threats = threats + 1
+                    endif
+                endif
+            endif
+        endif
+    endloop
+    if threats >= needed and 2 * threats >= allThreats then
+        if zzAIC_DoImmediate(u, i) then
+            set result = 1
+            if not zzAIC_DryRun then
+                loop
+                    set t = FirstOfGroup(fresh)
+                    exitwhen t == null
+                    call GroupRemoveUnit(fresh, t)
+                    call zzAIC_TrackState(t)
+                    call SaveReal(zzAIC_HT, GetHandleId(t), key, now + 4.0)
+                endloop
+            endif
+        else
+            set result = -1
+        endif
+    elseif allThreats >= needed then
+        // Enough attackers are present, but already covered. Avoid rescanning each short retry.
+        call SaveReal(zzAIC_HT, GetHandleId(u), 3000 + i, now + 3.0)
+    endif
+    call GroupClear(fresh)
+    return result
+endfunction
+
 function zzAIC_PickFrenzyAlly takes unit caster, real rng, integer buff1, integer buff2, integer buff3, integer selfok returns unit
     local group g = zzAIC_G2
     local unit t
@@ -2368,13 +2413,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             endif
         endif
     elseif role == 8 then
-        if zzAIC_ShouldHowl(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), zzAIC_AbilArea[i], zzAIC_AbilBuff[i]) then
-            if zzAIC_DoImmediate(u, i) then
-                set res = 1
-            else
-                set res = -1
-            endif
-        endif
+        set res = zzAIC_TryHowl(u, i, now)
     elseif role == 9 then
         if zzAIC_CountAlliesNoBuff(GetOwningPlayer(u), GetUnitX(u), GetUnitY(u), zzAIC_AbilArea[i], zzAIC_AbilBuff[i]) >= 2 then
             if zzAIC_DoImmediate(u, i) then
@@ -2511,7 +2550,9 @@ function zzAIC_NoTarget takes integer id, integer i, real now returns nothing
     if (zzAIC_AbilRole[i] == 2) or (zzAIC_AbilOrder[i] == "divineshield") or (zzAIC_AbilOrder[i] == "windwalk") then
         set wait = 0.5
     endif
-    call SaveReal(zzAIC_HT, id, 3000 + i, now + wait)
+    if zzAIC_AbilRole[i] != 8 or LoadReal(zzAIC_HT, id, 3000 + i) < now + wait then
+        call SaveReal(zzAIC_HT, id, 3000 + i, now + wait)
+    endif
     call RemoveSavedReal(zzAIC_HT, id, 1000 + i)
     set zzAIC_StatNoTarget = zzAIC_StatNoTarget + 1
 endfunction
@@ -3343,7 +3384,7 @@ function zzAIC_Init takes nothing returns nothing
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 3)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 4)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true

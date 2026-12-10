@@ -1,4 +1,11 @@
 globals
+    unit array bFighters
+    boolean bEngaged = false
+    integer array bAliveSamples
+    integer array bHowlSamples
+    integer array bDevourStarts
+    integer array bDevourWithHowl
+    integer array bHowledInCircle
     rect array arena
     boolean array finished
     string array outcome
@@ -36,6 +43,9 @@ function MirrorSpell takes integer lane, integer aid returns nothing
 endfunction
 
 function MirrorBegin takes nothing returns nothing
+    if MirrorLane(GetTriggerUnit()) == 2 then
+        set bEngaged = true
+    endif
     if not engaged then
         set engaged = true
         set startTime = TimerGetElapsed(zzAIC_Clock)
@@ -82,6 +92,62 @@ function MirrorEffect takes nothing returns nothing
     set u = null
 endfunction
 
+// Only on the mirror map. Sample the original B roster, never enumerate the world.
+function MirrorHowlCoverage takes nothing returns nothing
+    local integer k = 0
+    local integer side
+    local unit u
+    loop
+        exitwhen k >= 24
+        set u = bFighters[k]
+        if GetWidgetLife(u) > 0.405 and not IsUnitType(u,UNIT_TYPE_DEAD) then
+            set side = GetPlayerId(GetOwningPlayer(u))
+            set bAliveSamples[side] = bAliveSamples[side] + 1
+            if GetUnitAbilityLevel(u,'BNht') > 0 then
+                set bHowlSamples[side] = bHowlSamples[side] + 1
+            endif
+        endif
+        set k = k + 1
+    endloop
+    set u = null
+endfunction
+
+function MirrorDevourStart takes nothing returns nothing
+    local integer aid = GetSpellAbilityId()
+    local integer i = LoadInteger(book,3,aid)
+    local integer side = GetPlayerId(GetTriggerPlayer())
+    local integer k = 0
+    local integer covered = 0
+    local real x
+    local real y
+    local real dx
+    local real dy
+    local unit u
+    if finished[2] or MirrorLane(GetTriggerUnit()) != 2 or not HaveSavedInteger(book,3,aid) or zzAIC_AbilDevour[i] != 1 then
+        return
+    endif
+    set x = GetSpellTargetX()
+    set y = GetSpellTargetY()
+    loop
+        exitwhen k >= 24
+        set u = bFighters[k]
+        if IsUnitAlly(u,Player(side)) and GetWidgetLife(u) > 0.405 and not IsUnitType(u,UNIT_TYPE_DEAD) and GetUnitAbilityLevel(u,'BNht') > 0 then
+            set dx = GetUnitX(u) - x
+            set dy = GetUnitY(u) - y
+            if dx*dx + dy*dy <= zzAIC_AbilArea[i]*zzAIC_AbilArea[i] then
+                set covered = covered + 1
+            endif
+        endif
+        set k = k + 1
+    endloop
+    set bDevourStarts[side] = bDevourStarts[side] + 1
+    if covered > 0 then
+        set bDevourWithHowl[side] = bDevourWithHowl[side] + 1
+        set bHowledInCircle[side] = bHowledInCircle[side] + covered
+    endif
+    set u = null
+endfunction
+
 function MirrorPerf takes nothing returns nothing
     local integer i = 0
     local integer key
@@ -114,6 +180,13 @@ function MirrorPerf takes nothing returns nothing
         set i = i + 1
     endloop
     set windowCount = windowCount + 1
+endfunction
+
+function MirrorTick takes nothing returns nothing
+    if bEngaged and not finished[2] then
+        call MirrorHowlCoverage()
+    endif
+    call MirrorPerf()
 endfunction
 
 function MirrorLine takes string line, boolean export returns nothing
@@ -169,12 +242,19 @@ function MirrorReport takes nothing returns nothing
     call PauseTimer(meter)
     call PreloadGenClear()
     call PreloadGenStart()
-    call Preload("Round 3. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
+    call Preload("Round 4. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
     call Preload(outcome[1])
     call Preload(outcome[2])
     loop
         exitwhen i >= survivorCount
         call Preload(survivors[i])
+        set i = i + 1
+    endloop
+    set i = 0
+    loop
+        exitwhen i > 1
+        call Preload("B target side=" + I2S(i) + " howled/live one-second unit samples=" + I2S(bHowlSamples[i]) + "/" + I2S(bAliveSamples[i]))
+        call Preload("B caster side=" + I2S(i) + " devour starts / starts near howled allies / total howled allies in circles=" + I2S(bDevourStarts[i]) + "/" + I2S(bDevourWithHowl[i]) + "/" + I2S(bHowledInCircle[i]))
         set i = i + 1
     endloop
     call MirrorSkills(true)
@@ -285,6 +365,9 @@ function MirrorSpawn takes integer lane, integer slot, integer aid returns nothi
         exitwhen side > 1
         set u = CreateUnit(Player(side),aid,(2.*I2R(side)-1.)*x,y,180.*I2R(side))
         call SaveInteger(zzAIC_MatchStats,0,GetHandleId(u),lane)
+        if lane == 2 then
+            set bFighters[side*12+slot] = u
+        endif
         call zzAIC_DoomBuff(u)
         set side = side + 1
     endloop
@@ -293,6 +376,7 @@ endfunction
 
 function main takes nothing returns nothing
     local trigger change = CreateTrigger()
+    local trigger castStart = CreateTrigger()
     local trigger spellEvent = CreateTrigger()
     local trigger attack = CreateTrigger()
     local trigger chat = CreateTrigger()
@@ -306,8 +390,8 @@ function main takes nothing returns nothing
         call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"本局未开始。请从单人自定义游戏大厅进入，玩家 2 选择电脑（疯狂）。")
         return
     endif
-    if LoadInteger(zzAIC_TypeHT,0,-1) != 3 then
-        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 3 轮补丁，再重开本图。本场不计入。")
+    if LoadInteger(zzAIC_TypeHT,0,-1) != 4 then
+        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 4 轮补丁，再重开本图。本场不计入。")
         return
     endif
     set book = InitHashtable()
@@ -317,13 +401,13 @@ function main takes nothing returns nothing
     set arena[1] = Rect(-4096.,0.,4096.,4096.)
     set arena[2] = Rect(-4096.,-4096.,4096.,0.)
     call ReloadGameCachesFromDisk()
-    set cache = InitGameCache("AICMirrorRound3.w3v")
+    set cache = InitGameCache("AICMirrorRound4.w3v")
     set run = GetStoredInteger(cache,"reports","sequence") + 1
     call StoreInteger(cache,"reports","sequence",run)
     if SaveGameCache(cache) then
-        set reportPath = "AICMirror-R3-" + I2S(run) + ".pld"
+        set reportPath = "AICMirror-R4-" + I2S(run) + ".pld"
     else
-        set reportPath = "AICMirror-R3-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
+        set reportPath = "AICMirror-R4-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
     endif
     call SetPlayerHandicap(Player(0),1.)
     call SetPlayerHandicap(Player(1),1.)
@@ -340,23 +424,25 @@ function main takes nothing returns nothing
         exitwhen i >= 2
         call TriggerRegisterPlayerUnitEvent(change,Player(i),EVENT_PLAYER_UNIT_DEATH,null)
         call TriggerRegisterPlayerUnitEvent(change,Player(i),EVENT_PLAYER_UNIT_CHANGE_OWNER,null)
+        call TriggerRegisterPlayerUnitEvent(castStart,Player(i),EVENT_PLAYER_UNIT_SPELL_CAST,null)
         call TriggerRegisterPlayerUnitEvent(spellEvent,Player(i),EVENT_PLAYER_UNIT_SPELL_EFFECT,null)
         call TriggerRegisterPlayerUnitEvent(attack,Player(i),EVENT_PLAYER_UNIT_ATTACKED,null)
         set i = i + 1
     endloop
     call TriggerAddAction(change,function MirrorChanged)
+    call TriggerAddAction(castStart,function MirrorDevourStart)
     call TriggerAddAction(spellEvent,function MirrorEffect)
     call TriggerAddAction(attack,function MirrorBegin)
     call TriggerRegisterPlayerChatEvent(chat,Player(0),"!stat",true)
     call TriggerAddAction(chat,function MirrorChat)
-    call TimerStart(meter,1.,true,function MirrorPerf)
+    call TimerStart(meter,1.,true,function MirrorTick)
     call StartMeleeAI(Player(1),"human.ai")
     call SetCameraPosition(-1400.,2048.)
     call DisplayTimedTextToPlayer(Player(0),0.,0.,30.,"上方 A、下方 B。各选己方 12 个单位，分别 A 到同区敌阵后放手。两场结束自动导出战报。")
 endfunction
 
 function config takes nothing returns nothing
-    call SetMapName("恶魔镜像 第3轮")
+    call SetMapName("恶魔镜像 第4轮")
     call SetMapDescription("上 A 下 B，各 12 对 12。玩家 2 请选择电脑（疯狂）。")
     call SetPlayers(2)
     call SetTeams(2)
