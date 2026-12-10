@@ -444,7 +444,7 @@ class Scenario:
             IsUnitHidden=lambda unit:getattr(unit, 'hidden', False),
             UnitIsSleeping=lambda unit:getattr(unit, 'sleeping', False),
             UnitCountBuffsEx=lambda u,pos,neg,*flags: sum(u.buffs.get(b,0) for b in
-                (('Bblo','Binf','BUfa') if pos else ()) + (('Bslo','Bcri','BNht') if neg else ())),
+                (('Bblo','Binf','BUfa') if pos else ()) + (('Bslo','Bcri','BNht','BUsl','BOhx','Bply','BNso','BNsi') if neg else ())),
             IsUnitType=self.is_unit_type,
             SquareRoot=math.sqrt,
             zzAIC_ProcessUnit=lambda unit:self.processed.update([unit.handle]),
@@ -815,6 +815,17 @@ scenario.units.remove(other)
 scenario.now += .75
 assert scenario.call('PickDevourPoint', caster, 600., 200.)
 
+# A controlled ally competes with an equally dispellable enemy buff; switching
+# out the control must immediately return the tie to the original candidate.
+scenario.units = [caster, other, ally]
+ally.owner = 0
+for debuff in ('BUsl','BOhx','Bply','BNso','BNsi'):
+    ally.buffs = {debuff: 1}
+    assert scenario.call('PickDevourPoint', caster, 600., 200.) and scenario.env['zzAIC_TargetX'] == ally.x
+ally.buffs = {'BNht': 1}
+assert scenario.call('PickDevourPoint', caster, 600., 200.) and scenario.env['zzAIC_TargetX'] == other.x
+print('PASS Devour prioritizes removable ally control over an otherwise equal target')
+
 # Test real dispatch paths rather than just looking for corrected table fields.
 scenario = Scenario(source)
 scenario.compile('CastOne', 'PickEnemy', 'PickCoil', 'Expired', 'CastSuccess', 'DelayCast', 'HpPct',
@@ -991,6 +1002,31 @@ def decide(sim, caster, advance=0.):
 
 sim = catalog_scenario(source)
 assert sim.env['zzAIC_AbilCount'] == len(data)
+# Exercise the split through the normal dispatcher. A pending cast of the same
+# family should not consume another family's opportunity on the same target.
+chain = next(row for row in data if row['id'] == 'ACcl')
+burn = next(row for row in data if row['id'] == 'Ambb')
+for first, second in ((chain, burn), (burn, chain)):
+    lead = reset_case(sim, first)
+    same, follow = Unit(10001), Unit(10002)
+    same.buffs[first['id']] = follow.buffs[second['id']] = 1
+    same.type, follow.type = 2, 3
+    target = Unit(99, owner=1, x=75., life=100.)
+    sim.units.extend([same, follow, target])
+    sim.accept = False
+    assert not decide(sim, lead)
+    sim.accept = True
+    assert decide(sim, same) and sim.orders[-1][2] == (target,)
+    third = Unit(10003); third.type = 2; third.buffs[first['id']] = 1
+    assert not sim.call('CastOne', third, first['i'], sim.now)
+    assert decide(sim, follow) and sim.orders[-1][2] == (target,)
+    sim.now += 0.61
+    sim.call('Reserve', target, sim.now)
+    assert not sim.call('CastOne', third, first['i'], sim.now)
+    sim.now += 2.01
+    assert sim.call('CastOne', third, first['i'], sim.now) == 1
+print('PASS cross-skill focus, same-family holdoff, rejection, expiry and shared control lock')
+
 # At equal drain caps prefer the wounded caster, even against excess blue mana.
 for aid, level, cap in [('Ambb', 1, 100), ('AEmb', 1, 50), ('AEmb', 3, 150)]:
     row = next(row for row in data if row['id'] == aid)

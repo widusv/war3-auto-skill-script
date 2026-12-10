@@ -3,6 +3,9 @@
     //
     constant real      zzAIC_QUIET                        = 2.00
     constant real      zzAIC_UNIT_CD                      = 3.00
+    // Per-target HT keys for short same-family primary-target reservations.
+    constant integer   zzAIC_CHAIN_PRIMARY = 203
+    constant integer   zzAIC_BURN_PRIMARY = 204
     constant real      zzAIC_RESERVE                      = 2.00
     constant real      zzAIC_RESTORE_TIMEOUT              = 8.00
     constant real      zzAIC_RESTORE_MIN                  = 0.60

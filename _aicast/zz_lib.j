@@ -271,6 +271,10 @@ function zzAIC_DevourValue takes unit t, player p, integer recovery returns inte
     set risk = UnitCountBuffsEx(t, not enemy, enemy, true, false, false, false, false)
     if gain > 0 then
         set value = value + gain * 4 + recovery
+        // Prefer freeing a disabled ally when removable negative magic is present.
+        if not enemy and (GetUnitAbilityLevel(t, 'BUsl') > 0 or GetUnitAbilityLevel(t, 'BOhx') > 0 or GetUnitAbilityLevel(t, 'Bply') > 0 or GetUnitAbilityLevel(t, 'BNso') > 0 or GetUnitAbilityLevel(t, 'BNsi') > 0) then
+            set value = value + 8
+        endif
     endif
     return value - 3 * risk
 endfunction
@@ -975,7 +979,7 @@ function zzAIC_ReserveHeal takes unit target, real now returns nothing
     call SaveReal(zzAIC_HT, GetHandleId(target), 201, now + 0.60)
 endfunction
 
-function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, real burnCap, real minhp, integer minlevel, integer allowstruct, real exechp, integer execlvl, boolean summonOnly returns unit
+function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, real burnCap, real minhp, integer minlevel, integer allowstruct, real exechp, integer execlvl, boolean summonOnly, integer primaryKey returns unit
     local group g = zzAIC_G2
     local unit t
     local unit best = null
@@ -996,7 +1000,7 @@ function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, real burnC
         exitwhen t == null
         call GroupRemoveUnit(g, t)
         if (zzAIC_NoImmune == 0) or not zzAIC_IsSpellImmune(t) then
-        if ((not summonOnly) or IsUnitType(t, UNIT_TYPE_SUMMONED)) and zzAIC_Expired(t, now) then
+        if ((not summonOnly) or IsUnitType(t, UNIT_TYPE_SUMMONED)) and zzAIC_Expired(t, now) and ((primaryKey == 0) or LoadReal(zzAIC_HT, GetHandleId(t), primaryKey) <= now) then
             if (nohero == 0) or (not IsUnitType(t, UNIT_TYPE_HERO)) then
                 set life = GetUnitState(t, UNIT_STATE_LIFE)
                 set okv = false
@@ -1972,6 +1976,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
     local boolean skip
     local integer mc
     local integer owner
+    local integer primaryKey = 0
     local real burnCap = 0.0
     // Result 2 means pending confirmation, not an unsuccessful search.
     if LoadReal(zzAIC_HT, GetHandleId(u), 1000 + i) > now then
@@ -2002,8 +2007,11 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         else
             if zzAIC_AbilNeedMana[i] == 1 then
                 set burnCap = zzAIC_BurnCap[3*i + IMinBJ(3, GetUnitAbilityLevel(u, zzAIC_AbilId[i])) - 1]
+                set primaryKey = zzAIC_BURN_PRIMARY
+            elseif zzAIC_AbilOrder[i] == "chainlightning" then
+                set primaryKey = zzAIC_CHAIN_PRIMARY
             endif
-            set tgt = zzAIC_PickEnemy(u, zzAIC_AbilRange[i], zzAIC_AbilNoHero[i], burnCap, zzAIC_AbilMinHp[i], zzAIC_AbilMinLevel[i], zzAIC_AbilStruct[i], zzAIC_AbilExecHp[i], zzAIC_AbilExecLevel[i], zzAIC_AbilOrder[i] == "controlmagic")
+            set tgt = zzAIC_PickEnemy(u, zzAIC_AbilRange[i], zzAIC_AbilNoHero[i], burnCap, zzAIC_AbilMinHp[i], zzAIC_AbilMinLevel[i], zzAIC_AbilStruct[i], zzAIC_AbilExecHp[i], zzAIC_AbilExecLevel[i], zzAIC_AbilOrder[i] == "controlmagic", primaryKey)
         endif
         if tgt != null then
             if ((zzAIC_AbilShackle[i] == 1) or (zzAIC_AbilAncestral[i] == 1)) and zzAIC_DelayCast(u, i, now) then
@@ -2013,6 +2021,11 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
                     set res = 1
                     if (zzAIC_AbilOrder[i] == "deathcoil") and IsUnitAlly(tgt, GetOwningPlayer(u)) then
                         call zzAIC_ReserveHeal(tgt, now)
+                    elseif primaryKey != 0 then
+                        if not zzAIC_DryRun then
+                            call zzAIC_TrackState(tgt)
+                            call SaveReal(zzAIC_HT, GetHandleId(tgt), primaryKey, now + 0.60)
+                        endif
                     else
                         call zzAIC_Reserve(tgt, now)
                     endif
@@ -3195,7 +3208,7 @@ function zzAIC_Init takes nothing returns nothing
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 5)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 6)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true
