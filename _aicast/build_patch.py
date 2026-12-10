@@ -236,8 +236,10 @@ if os.path.exists(CAMP_FILE):
             buffs = []
         while len(buffs) < 3:
             buffs.append('')
+        # Erathia campaign war3campaign.w3a: A60Q overrides ANso acdn level 1 to 20.
+        cooldown = 20.0 if (cid, base) == ('A60Q', 'ANso') else fnum(r0.get('Cool1'))
         entries.append((prio - 20, cid, order, kind, role, fnum(r0.get('Rng1')), decision_area(r0, order),
-                        max(fnum(r0.get('Cool1')), CD_MIN.get(base, 0.0)), int(fnum(r0.get('Cost1'))),
+                        max(cooldown, CD_MIN.get(base, 0.0)), int(fnum(r0.get('Cost1'))),
                         1 if 'self' in targs.split(',') else 0, 1 if 'nonhero' in targs else 0,
                         buffs[0], buffs[1], buffs[2], noff, minhp, needmana, minlevel, oid))
         have_ids.add(cid)

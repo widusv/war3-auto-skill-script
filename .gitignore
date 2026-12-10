@@ -57,6 +57,7 @@
 !/_aicast/规则审查初稿.md
 
 !/_aicast/test_runtime.py
+!/_aicast/test_mirror_soak.py
 !/_aicast/arena_skill.j
 !/_aicast/release.py
 !/_aicast/技能测试报告.md

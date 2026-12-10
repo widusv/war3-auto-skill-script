@@ -87,13 +87,15 @@ function MirrorEffect takes nothing returns nothing
             set effectCount[slot] = effectCount[slot] + 1
             call SaveInteger(book,200+slot,aid,LoadInteger(book,200+slot,aid)+1)
         endif
-        set primary = GetSpellTargetUnit()
-        if primary != null then
-            set slot = LoadInteger(book,5,GetHandleId(primary))
-            if slot > 0 then
-                call SaveInteger(book,300+slot,aid,LoadInteger(book,300+slot,aid)+1)
+        if HaveSavedInteger(book,3,aid) and zzAIC_AbilKind[i] == 0 then
+            set primary = GetSpellTargetUnit()
+            if primary != null then
+                set slot = LoadInteger(book,5,GetHandleId(primary))
+                if slot > 0 then
+                    call SaveInteger(book,300+slot,aid,LoadInteger(book,300+slot,aid)+1)
+                endif
+                set primary = null
             endif
-            set primary = null
         endif
         call SaveInteger(book, key, aid, LoadInteger(book, key, aid) + 1)
         // Compare consecutive effects of the same skill, side and arena without a spatial scan.
@@ -307,7 +309,7 @@ function MirrorRosterReport takes nothing returns nothing
             call Preload(result)
         endif
         if targets != "" then
-            call Preload("  primary-target at effect (excludes bounces/area):" + targets)
+            call Preload("  primary-target at effect (listed unit-target spells only):" + targets)
         endif
         set slot = slot + 1
     endloop
@@ -320,7 +322,7 @@ function MirrorReport takes nothing returns nothing
     call PauseTimer(meter)
     call PreloadGenClear()
     call PreloadGenStart()
-    call Preload("Round 6. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
+    call Preload("Round 7. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
     call Preload(outcome[1])
     call Preload(outcome[2])
     loop
@@ -485,8 +487,8 @@ function main takes nothing returns nothing
         call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"本局未开始。请从单人自定义游戏大厅进入，玩家 2 选择电脑（疯狂）。")
         return
     endif
-    if LoadInteger(zzAIC_TypeHT,0,-1) != 6 then
-        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 6 轮补丁，再重开本图。本场不计入。")
+    if LoadInteger(zzAIC_TypeHT,0,-1) != 7 then
+        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 7 轮补丁，再重开本图。本场不计入。")
         return
     endif
     set book = InitHashtable()
@@ -496,13 +498,13 @@ function main takes nothing returns nothing
     set arena[1] = Rect(-4096.,0.,4096.,4096.)
     set arena[2] = Rect(-4096.,-4096.,4096.,0.)
     call ReloadGameCachesFromDisk()
-    set cache = InitGameCache("AICMirrorRound6.w3v")
+    set cache = InitGameCache("AICMirrorRound7.w3v")
     set run = GetStoredInteger(cache,"reports","sequence") + 1
     call StoreInteger(cache,"reports","sequence",run)
     if SaveGameCache(cache) then
-        set reportPath = "AICMirror-R6-" + I2S(run) + ".pld"
+        set reportPath = "AICMirror-R7-" + I2S(run) + ".pld"
     else
-        set reportPath = "AICMirror-R6-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
+        set reportPath = "AICMirror-R7-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
     endif
     call SetPlayerHandicap(Player(0),1.)
     call SetPlayerHandicap(Player(1),1.)
@@ -537,7 +539,7 @@ function main takes nothing returns nothing
 endfunction
 
 function config takes nothing returns nothing
-    call SetMapName("恶魔镜像 第6轮")
+    call SetMapName("恶魔镜像 第7轮")
     call SetMapDescription("上 A 下 B，各 12 对 12。玩家 2 请选择电脑（疯狂）。")
     call SetPlayers(2)
     call SetTeams(2)

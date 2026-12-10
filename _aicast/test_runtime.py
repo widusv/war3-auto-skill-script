@@ -400,7 +400,7 @@ old_data=json.loads(subprocess.check_output(['git','show','651d0b9:_aicast/abili
 data=json.loads((root/'abilities.json').read_text(encoding='utf-8'))
 assert [dict(x, role=10) for x in old_data if x['order']=='sleep']==[x for x in data if x['order']=='sleep']
 count=len(data)
-key_sets=[set(range(base,base+count)) for base in (1000,2000,3000)]
+key_sets=[set(range(base,base+count)) for base in (1000,2000,3000,4000)]
 assert all(not (a&b) for j,a in enumerate(key_sets) for b in key_sets[j+1:])
 assert all(200 not in keys for keys in key_sets)
 assert '100 + i' not in source and '100 + best' not in source
@@ -432,7 +432,7 @@ class Scenario:
             zzAIC_G1=[], zzAIC_G2=[], zzAIC_G3=[],
             zzAIC_Batches={index: [] for index in range(6)},
             TimerGetElapsed=lambda timer:self.now,
-            GetPlayerId=lambda player:player, RMinBJ=min, IMinBJ=min,
+            GetPlayerId=lambda player:player, RMinBJ=min, RMaxBJ=max, IMinBJ=min,
             GetFilterUnit=lambda:self.filter_unit,
             GetEnumUnit=lambda:self.enum_unit,
             GroupEnumUnitsInRange=self.enumerate_range,
@@ -530,7 +530,7 @@ cluster_results = []
 for text in (old_source, source):
     scenario = setup_aoe(text)
     scenario.units = cluster_units
-    result = scenario.call('FindAoe', cluster_caster, 900., 220., 3, 2, 900., 0)
+    result = scenario.call('FindAoe', cluster_caster, 900., 220., 3, 2, 900., 0, *([0] if text == source else []))
     cluster_results.append((result, scenario.env['zzAIC_TargetX'], scenario.env['zzAIC_TargetY'], scenario.counts['range_scans']))
 assert cluster_results[0][:3] == cluster_results[1][:3]
 assert (cluster_results[0][3], cluster_results[1][3]) == (181, 3)
@@ -563,7 +563,7 @@ for seed in range(80):
                         scenario.env['zzAIC_EnumGround'] = ground
                         scenario.env['zzAIC_SkipImmune'] = immune
                         result = scenario.call('FindAoe', caster, 600., 220., 2 + seed % 2, noff,
-                                               (0., 300., 600.)[seed % 3], allow_struct)
+                                               (0., 300., 600.)[seed % 3], allow_struct, *([0] if scenario is new_aoe else []))
                         results.append((result, scenario.env['zzAIC_TargetX'], scenario.env['zzAIC_TargetY']))
                     assert results[0] == results[1], (seed, noff, allow_struct, ground, immune, results)
                     comparisons += 1

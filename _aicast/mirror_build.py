@@ -1,4 +1,4 @@
-"""Build the Round 6 map using the extracted campaign objects and classic game SLKs."""
+"""Build the Round 7 map using the extracted campaign objects and classic game SLKs."""
 import argparse
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ from mpq_patch import Archive, mpq_hash, crypt_block
 HERE = Path(__file__).resolve().parent
 ROSTERS = ((('nbal', 4), ('n60J', 4), ('ninf', 2), ('u603', 2)),
            (('n603', 6), ('nfel', 3), ('n606', 3)))
-NAME = '恶魔镜像 第6轮'
+NAME = '恶魔镜像 第7轮'
 
 
 def pack(fmt, *args):

@@ -1623,7 +1623,7 @@ function zzAIC_CountAoe takes player p, real x, real y, real r, integer allowstr
     endloop
 endfunction
 
-function zzAIC_FindAoe takes unit caster, real rng, real area, integer minc, integer noff, real maxdist, integer allowstruct returns boolean
+function zzAIC_FindAoe takes unit caster, real rng, real area, integer minc, integer noff, real maxdist, integer allowstruct, integer stopAt returns boolean
     local group g = zzAIC_G2
     local unit t
     local real bx = 0.0
@@ -1659,6 +1659,7 @@ function zzAIC_FindAoe takes unit caster, real rng, real area, integer minc, int
                     set bn = n
                     set bx = GetUnitX(t)
                     set by = GetUnitY(t)
+                    exitwhen (stopAt > 0) and (bn >= stopAt)
                     // A point at distance <= maxdist cannot hit enemies outside this bound.
                     if (bn >= 8) and (maxdist > 0.0) then
                         if upper < 0 then
@@ -1971,6 +1972,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
     local integer cnt
     local integer res = 0
     local real maxd
+    local integer stopAt = 0
     local real r2
     local integer nff
     local boolean skip
@@ -2062,7 +2064,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
                 return 0
             endif
             set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
-            if zzAIC_FindAoe(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i], 3, 0, zzAIC_AbilRange[i], 0) then
+            if zzAIC_FindAoe(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i], 3, 0, zzAIC_AbilRange[i], 0, 0) then
                 if zzAIC_DoPoint(u, i, zzAIC_TargetX, zzAIC_TargetY) then
                     set res = 1
                 else
@@ -2101,7 +2103,10 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         endif
         set nff = zzAIC_AbilNoFF[i]
         set skip = false
-        if zzAIC_AbilOrder[i] == "flamestrike" then
+        if zzAIC_AbilId[i] == 'ACbc' then
+            set maxd = zzAIC_AbilRange[i]
+            set stopAt = 6
+        elseif zzAIC_AbilOrder[i] == "flamestrike" then
             set maxd = zzAIC_AbilRange[i]
         elseif zzAIC_AbilOrder[i] == "rainoffire" then
             set maxd = zzAIC_AbilRange[i]
@@ -2125,7 +2130,7 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
         endif
         if not skip then
             set zzAIC_StatAoe[i] = zzAIC_StatAoe[i] + 1
-            if zzAIC_FindAoe(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i], mc, nff, maxd, zzAIC_AbilStruct[i]) then
+            if zzAIC_FindAoe(u, zzAIC_AbilRange[i], zzAIC_AbilArea[i], mc, nff, maxd, zzAIC_AbilStruct[i], stopAt) then
                 if (zzAIC_AbilOrder[i] != "flamestrike") and (zzAIC_AbilOrder[i] != "breathoffire") and zzAIC_DelayCast(u, i, now) then
                     set res = 2
                 else
@@ -2321,6 +2326,9 @@ function zzAIC_CastSuccess takes unit u, integer id, integer i, real now returns
         call zzAIC_MatchDecision(id, i, 0)
     endif
     set zzAIC_StatCast = zzAIC_StatCast + 1
+    if (zzAIC_AbilId[i] == 'Advm') or (zzAIC_AbilId[i] == 'ACde') then
+        call RemoveSavedReal(zzAIC_HT, id, 4000 + i)
+    endif
     if zzAIC_AbilRole[i] == 5 then
         call SaveReal(zzAIC_HT, id, 83, now)
     endif
@@ -2424,6 +2432,23 @@ function zzAIC_TryPossess takes unit u, integer id, real now returns boolean
     return false
 endfunction
 
+function zzAIC_CastRejected takes integer id, integer i, real now returns nothing
+    local real pen = RMinBJ(30.0, RMaxBJ(2.0, zzAIC_AbilCd[i] * 0.50))
+    if zzAIC_MatchStats != null then
+        call zzAIC_MatchDecision(id, i, 1)
+    endif
+    if (zzAIC_AbilId[i] == 'Advm') or (zzAIC_AbilId[i] == 'ACde') then
+        // Allow one early retry. Persistent rejection keeps the ordinary penalty until acceptance.
+        if not HaveSavedReal(zzAIC_HT, id, 4000 + i) then
+            call SaveReal(zzAIC_HT, id, 4000 + i, 1.0)
+            set pen = 1.5
+        endif
+        call SaveReal(zzAIC_HT, id, 3000 + i, now + pen)
+    else
+        call SaveReal(zzAIC_HT, id, 2000 + i, now + pen)
+    endif
+endfunction
+
 function zzAIC_TryCast takes unit u, integer id, real now returns boolean
     local integer t = GetUnitTypeId(u)
     local integer n
@@ -2436,7 +2461,6 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
     local real pct = 1.0
     local integer res
     local integer en
-    local real pen
     set zzAIC_StatTry = zzAIC_StatTry + 1
     if zzAIC_Online and (zzAIC_DryRun == false) then
         return false
@@ -2490,17 +2514,7 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
                 call zzAIC_NoTarget(id, best, now)
             endif
             if res < 0 then
-                if zzAIC_MatchStats != null then
-                    call zzAIC_MatchDecision(id, best, 1)
-                endif
-                set pen = zzAIC_AbilCd[best] * 0.50
-                if pen < 2.0 then
-                    set pen = 2.0
-                endif
-                if pen > 30.0 then
-                    set pen = 30.0
-                endif
-                call SaveReal(zzAIC_HT, id, 2000 + best, now + pen)
+                call zzAIC_CastRejected(id, best, now)
             endif
         endif
         return false
@@ -2524,17 +2538,7 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
                 call zzAIC_NoTarget(id, i, now)
             endif
             if res < 0 then
-                if zzAIC_MatchStats != null then
-                    call zzAIC_MatchDecision(id, i, 1)
-                endif
-                set pen = zzAIC_AbilCd[i] * 0.50
-                if pen < 2.0 then
-                    set pen = 2.0
-                endif
-                if pen > 30.0 then
-                    set pen = 30.0
-                endif
-                call SaveReal(zzAIC_HT, id, 2000 + i, now + pen)
+                call zzAIC_CastRejected(id, i, now)
                 if zzAIC_AbilRole[i] == 5 then
                     call SaveReal(zzAIC_HT, id, 2000 + i, now + 5.0)
                     return false
@@ -3208,7 +3212,7 @@ function zzAIC_Init takes nothing returns nothing
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 6)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 7)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true
