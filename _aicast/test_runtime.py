@@ -105,18 +105,16 @@ player_enums = 0
 visits = Counter()
 
 def load(table, parent, key, default=0):
-    return state.get((table, parent, key), default)
+    return state.get((table, parent), {}).get(key, default)
 def save(table, parent, key, value):
-    state[table, parent, key] = value
+    state.setdefault((table, parent), {})[key] = value
     return True
 def flush(table, parent):
-    for key in list(state):
-        if key[:2] == (table, parent):
-            del state[key]
+    state.pop((table, parent), None)
 def has(table, parent, key):
-    return (table, parent, key) in state
+    return key in state.get((table, parent), {})
 def remove(table, parent, key):
-    state.pop((table, parent, key), None)
+    state.get((table, parent), {}).pop(key, None)
 def enumerate_player(group, player, predicate):
     global player_enums
     player_enums += 1
@@ -154,7 +152,7 @@ env = dict(GetUnitCurrentOrder=lambda u:851983, GetHandleId=lambda u: u.handle,
     zzAIC_CountUserPlayers=lambda:1, zzAIC_CountEnemies=count_enemies,
     zzAIC_ProcessUnit=lambda u:visits.update([u.handle]),
     zzAIC_Mod=lambda a,b:a%b, R2I=int, I2R=float,
-    UNIT_TYPE_HERO='hero', UNIT_TYPE_UNDEAD='undead', UNIT_TYPE_DEAD='dead',
+    UNIT_TYPE_FLYING='flying', UNIT_TYPE_HERO='hero', UNIT_TYPE_UNDEAD='undead', UNIT_TYPE_DEAD='dead',
     UNIT_STATE_LIFE='life', UNIT_STATE_MAX_LIFE='maxlife', UNIT_STATE_MANA='mana', UNIT_STATE_MAX_MANA='maxmana')
 for raw in globals_source.splitlines():
     line=raw.strip()
@@ -318,7 +316,7 @@ order_event='target';call('OnOrder')
 assert load(None,400,5) is order_target
 order_event='immediate';call('OnOrder')
 assert not has(None,400,5)
-before=dict(state)
+before={key: values.copy() for key, values in state.items()}
 env['zzAIC_SelfIssue']=True;call('OnOrder');assert state==before
 env['zzAIC_SelfIssue']=False;env['zzAIC_Online']=True
 call('OnOrder');assert state==before
@@ -531,8 +529,8 @@ for text in (old_source, source):
     result = scenario.call('FindAoe', cluster_caster, 900., 220., 3, 2, 900., 0)
     cluster_results.append((result, scenario.env['zzAIC_TargetX'], scenario.env['zzAIC_TargetY'], scenario.counts['range_scans']))
 assert cluster_results[0][:3] == cluster_results[1][:3]
-assert (cluster_results[0][3], cluster_results[1][3]) == (181, 61)
-print('COMPARE clustered AOE / 60 candidates: range scans 181 -> 61; same selected point')
+assert (cluster_results[0][3], cluster_results[1][3]) == (181, 3)
+print('COMPARE clustered AOE / 60 candidates: range scans 181 -> 3; same selected point')
 
 # Property-style equivalence checks with deterministic randomness and edge lives.
 old_aoe = setup_aoe(old_source)
@@ -740,4 +738,101 @@ for tick in range(700):
 assert scenario.env['zzAIC_StateCount'] == 2
 assert {key[1] for key in state} == {unit.handle for unit in retained}
 print('PASS 10,000 removed-unit records reclaimed in bounded passes; two revivable corpses preserved')
+
+# Compare both dispellers with the immediately preceding release, including
+# out-of-cast-range units that can still contribute to an edge candidate.
+previous = subprocess.check_output(['git', 'show', 'aac169e:_aicast/zz_lib.j'], text=True, encoding='utf-8')
+pickers = [Scenario(version) for version in (previous, source)]
+for sim in pickers:
+    sim.compile('CountBuffsOn', 'CountDebuffsOn', 'IsSpellImmune', 'HpPct', 'ScanDevour',
+                'CountEatableSummons', 'PickDevourPoint', 'ScoreDispel', 'PickDispelPoint')
+for seed in range(64):
+    rng = random.Random(seed)
+    caster = Unit(601, life=200 if seed % 2 else 700)
+    units = [caster]
+    for index in range(40):
+        unit = Unit(index + 1, owner=rng.randrange(3), x=rng.uniform(-900, 900))
+        unit.y = rng.uniform(-400, 400)
+        unit.summoned = seed % 3 == 0 and rng.random() < .25
+        unit.magic_immune = rng.random() < .25
+        unit.sleeping = rng.random() < .1
+        for buff in ('Bblo', 'Binv', 'Bslo', 'Bcri'):
+            unit.buffs[buff] = int(seed % 5 != 0 and rng.random() < .15)
+        units.append(unit)
+    for picker in ('PickDevourPoint', 'PickDispelPoint'):
+        results = []
+        for sim in pickers:
+            sim.units = units
+            chosen = sim.call(picker, caster, 600., 220.)
+            results.append((chosen, sim.env['zzAIC_TargetX'], sim.env['zzAIC_TargetY']))
+        assert results[0] == results[1], (seed, picker, results)
+print('PASS 128 mixed dispel/devour old/new decisions and coordinates')
+
+# Test real dispatch paths rather than just looking for corrected table fields.
+scenario = Scenario(source)
+scenario.compile('CastOne', 'PickEnemy', 'Expired', 'CastSuccess', 'DelayCast', 'HpPct',
+                 'TypeIndex', 'TryRestore', 'ReissueRecord', 'NearbyEnemies', 'CountEnemies')
+state.clear()
+caster = Unit(12345)
+living = Unit(2, owner=1, x=50., life=400.)
+undead = Unit(3, owner=1, x=80., life=10., undead=True)
+scenario.units = [caster, undead, living]
+orders = []
+scenario.env.update(zzAIC_Reserve=lambda *args:None,
+                    zzAIC_DoTarget=lambda u, i, t:orders.append(t) or True,
+                    zzAIC_DoImmediate=lambda u, i:orders.append(i) or True)
+scenario.env['zzAIC_AbilRange'][0] = 600.
+scenario.env['zzAIC_AbilOrder'][0] = 'deathcoil'
+assert scenario.call('CastOne', caster, 0, 100.) == 1 and orders == [living]
+scenario.env['zzAIC_AbilOrder'][0] = 'controlmagic'
+assert scenario.call('CastOne', caster, 0, 100.) == 0
+living.summoned = True
+assert scenario.call('CastOne', caster, 0, 100.) == 1 and orders[-1] is living
+scenario.env['zzAIC_AbilRole'][0] = 5
+scenario.env['zzAIC_AbilArea'][0] = 200.
+assert scenario.call('CastOne', caster, 0, 100.) == 1 and orders[-1] == 0
+print('PASS immediate dispatch, living enemy Death Coil and summoned enemy Control Magic')
+
+# Catalogued manual/passive entries must not enter the type list.
+abilities = json.loads((root / 'abilities.json').read_text(encoding='utf-8'))
+for row in abilities:
+    i = row['i']
+    for suffix, key in (('AbilRole', 'role'), ('AbilId', 'id'), ('AbilKind', 'kind')):
+        scenario.env['zzAIC_' + suffix][i] = row[key]
+    if row['order'] in ('spellshield', 'darksummoning', 'forceofnature'):
+        caster.buffs[row['id']] = 1
+    if row['order'] == 'waterelemental':
+        assert row['kind'] == 2
+scenario.env['zzAIC_AbilCount'] = len(abilities)
+assert scenario.call('TypeIndex', caster, 110.) == 0
+
+# Idle unit resumes attack-move exactly once; a newer or already-active
+# command, a stale manual spell or a long channel must never be interrupted.
+id = caster.handle
+scenario.env['zzAIC_OID_ATTACK'] = 851983
+for current, recorded, version, elapsed, expected in (
+    (0, 851983, 1, 1., [851983]), (851983, 851983, 1, 1., []),
+    (0, 999999, 1, 1., []), (0, 851983, 2, 1., []), (852089, 851983, 1, 9., []),
+):
+    orders.clear()
+    scenario.env['GetUnitCurrentOrder'] = lambda u:current
+    scenario.env['IssuePointOrderById'] = lambda u, oid, x, y:orders.append(oid) or True
+    for key, value in ((0, version), (1, 1), (2, recorded), (10, 1), (11, 1), (12, 852089), (20, 100.)):
+        save('units', id, key, value)
+    scenario.call('TryRestore', caster, id, 100. + elapsed)
+    assert orders == expected and load('units', id, 10) == 0
+print('PASS type-index dispatch and movement/long-channel/non-replay regressions')
+scenario.compile('PickShieldTarget', 'CountOwnUnits')
+caster.x = -250.
+flying = Unit(700, x=40.)
+flying.flying = True
+scenario.units = [caster, flying, living]
+assert scenario.call('PickShieldTarget', caster, 600.) is None
+flying.flying = False
+assert scenario.call('PickShieldTarget', caster, 600.) is flying
+for row in abilities:
+    if row['order'] == 'waterelemental':
+        orders.clear()
+        assert scenario.call('CastOne', caster, row['i'], 100.) == 1 and orders == [row['i']]
+print('PASS Lightning Shield ground target and Water Elemental immediate order')
 print('All offline checks passed. Native-call counts are workload measurements, not FPS results.')
