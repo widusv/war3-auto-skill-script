@@ -154,6 +154,7 @@
     integer array      zzAIC_AbilHoly
     integer array      zzAIC_AbilNoStruct
     integer array      zzAIC_AbilShield
+    boolean            zzAIC_DispelSleeper                 = false
     integer            zzAIC_DispelRisk                    = 0
     integer            zzAIC_EnumGround                    = 0
     integer            zzAIC_NoImmune                      = 0

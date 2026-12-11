@@ -688,6 +688,7 @@ function zzAIC_ScoreDispel takes player p, real x, real y, real r returns intege
     local integer sc = 0
     local integer nd
     set zzAIC_DispelRisk = 0
+    set zzAIC_DispelSleeper = false
     call GroupClear(g)
     set zzAIC_StatDispel = zzAIC_StatDispel + 1
     set zzAIC_StatScan = zzAIC_StatScan + 1
@@ -705,12 +706,21 @@ function zzAIC_ScoreDispel takes player p, real x, real y, real r returns intege
             elseif IsUnitAlly(t, p) and not IsUnitType(t, UNIT_TYPE_STRUCTURE) then
                 if UnitCountBuffsEx(t, true, false, true, false, false, false, false) > 0 then
                     set zzAIC_DispelRisk = zzAIC_DispelRisk + 1
-                endif
-                set nd = UnitCountBuffsEx(t, false, true, true, false, false, false, false)
-                set sc = sc + nd * 100
-                // One severe disable is worth cleansing on its own.
-                if nd > 0 and (GetUnitAbilityLevel(t, 'Bcri') > 0 or GetUnitAbilityLevel(t, 'BNso') > 0 or GetUnitAbilityLevel(t, 'Bply') > 0 or GetUnitAbilityLevel(t, 'BOhx') > 0) then
-                    set sc = sc + 100
+                else
+                    set nd = UnitCountBuffsEx(t, false, true, true, false, false, false, false)
+                    set sc = sc + nd * 100
+                    if nd > 0 then
+                        if GetUnitAbilityLevel(t, 'BUsl') > 0 then
+                            set sc = sc + 100
+                            if IsUnitVisible(t, p) then
+                                set zzAIC_DispelSleeper = true
+                                set zzAIC_TargetX = GetUnitX(t)
+                                set zzAIC_TargetY = GetUnitY(t)
+                            endif
+                        elseif GetUnitAbilityLevel(t, 'Bcri') > 0 or GetUnitAbilityLevel(t, 'BNso') > 0 or GetUnitAbilityLevel(t, 'Bply') > 0 or GetUnitAbilityLevel(t, 'BOhx') > 0 then
+                            set sc = sc + 100
+                        endif
+                    endif
                 endif
             endif
         endif
@@ -726,9 +736,20 @@ function zzAIC_PickDispelPoint takes unit caster, real rng, real area returns bo
     local integer bn = 0
     local integer sc
     local integer upper
+    local real dx
+    local real dy
     set zzAIC_Player = GetOwningPlayer(caster)
     // Non-negative scores summed over a superset; ignore its risk, which is point-specific.
     set upper = zzAIC_ScoreDispel(zzAIC_Player, GetUnitX(caster), GetUnitY(caster), rng + area + 128.0)
+    // A lone removable Sleep accounts for the entire bound. Its center is optimal
+    // if in cast range and the whole search region contains no protected ally.
+    if upper == 200 and zzAIC_DispelSleeper and zzAIC_DispelRisk == 0 then
+        set dx = zzAIC_TargetX - GetUnitX(caster)
+        set dy = zzAIC_TargetY - GetUnitY(caster)
+        if dx * dx + dy * dy <= rng * rng then
+            return true
+        endif
+    endif
     if upper < 200 then
         set zzAIC_TargetX = 0.0
         set zzAIC_TargetY = 0.0
@@ -1028,7 +1049,10 @@ function zzAIC_PickEnemy takes unit caster, real rng, integer nohero, real burnC
                                 set sc = sc + 400.0
                             endif
                             if burnCap > 0.0 then
-                                set sc = sc + mana * 0.8
+                                // A free Devour can recover mana. Keep the damage score and possible finishers.
+                                if life <= mana or (GetUnitAbilityLevel(t, 'Advm') == 0 and GetUnitAbilityLevel(t, 'ACde') == 0) then
+                                    set sc = sc + mana * 0.8
+                                endif
                             elseif mana > 0.0 then
                                 set sc = sc + 60.0
                             endif
@@ -3212,7 +3236,7 @@ function zzAIC_Init takes nothing returns nothing
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 7)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 8)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true

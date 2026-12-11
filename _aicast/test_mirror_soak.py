@@ -43,10 +43,12 @@ def check_objects(map_path, rows):
                 pos += 4
     assert pos == len(objects)
     base_rows = {r['alias']: r for r in json.loads((root/'AbilityData.slk.json').read_text('utf8'))}
-    for aid in ('ACbc', 'ACde', 'Advm', 'A60Q'):
+    for aid in ('ACbc', 'ACde', 'Advm', 'A60Q', 'Adsm', 'Ambb'):
         fields = changes.get(aid, {})
         base = base_rows['ANso' if aid == 'A60Q' else aid]
         for key, field, slk in [('range','aran','Rng1'), ('cd','acdn','Cool1'), ('cost','amcs','Cost1'), ('area','aare','Area1')]:
+            if aid == 'Ambb' and key == 'area':  # MBUR is a single-target spell.
+                continue
             expected = fields.get((field, 1), 0.0 if base[slk] == '-' else float(base[slk]))
             assert rows[aid][key] == expected, (aid, key, rows[aid][key], expected)
     assert changes['A60Q']['acdn', 1] == 20.
@@ -124,6 +126,66 @@ def devour(sim, row, rng, totals):
     totals['devour sequences'] += 1
 
 
+def dispel_sleep(sim, row, rng, totals):
+    caster = reset_case(sim, row)
+    ally = Unit(2, x=rng.randint(280, 495))
+    ally.sleeping = True
+    other = Unit(3, owner=1, x=-480.)
+    case = rng.choice(('sleep', 'positive', 'ordinary', 'immune', 'flag only', 'dead'))
+    if case != 'flag only':
+        ally.buffs['Bslo' if case == 'ordinary' else 'BUsl'] = 1
+    if case == 'positive':
+        ally.buffs['BUfa'] = 1
+    if case == 'dead':
+        ally.life = 0.
+    ally.magic_immune = case == 'immune'
+    sim.units.extend([other, ally])
+    if case == 'sleep':
+        layout = rng.choice(('center', 'edge', 'unreachable', 'nearby armor'))
+        if layout in ('edge', 'unreachable'):
+            ally.x = row['range'] + row['area'] * .75
+            if layout == 'edge':
+                sim.units.append(Unit(4, x=row['range'] - 1.))
+        if layout == 'nearby armor':
+            armored = Unit(4, x=ally.x + 1.)
+            armored.buffs['BUfa'] = 1
+            sim.units.append(armored)
+        case = layout
+    expected = case in ('center', 'edge')
+    assert decide(sim, caster) == expected, case
+    if expected:
+        x, y = sim.orders[-1][2]
+        assert x*x + y*y <= row['range']**2
+        assert (x-ally.x)**2 + y*y <= row['area']**2
+
+    totals['dispel ' + case] += 1
+
+
+def burn_target(sim, row, rng, totals):
+    caster = reset_case(sim, row)
+    recovering = Unit(2, owner=1, x=rng.randint(120, 410), life=300.)
+    recovering.buffs[rng.choice(('ACde', 'Advm'))] = 1
+    back = Unit(3, owner=1, x=rng.randint(180, 425), life=525.)
+    recovering.mana = back.mana = rng.randint(100, 200)
+    case = rng.choice(('both', 'finisher', 'no devour', 'immune back', 'out of range', 'empty back'))
+    if case == 'finisher':
+        recovering.life = rng.randint(1, 100)
+    if case == 'no devour':
+        recovering.buffs.clear()
+    if case == 'immune back':
+        back.magic_immune = True
+    if case == 'out of range':
+        back.x = 620.
+    if case == 'empty back':
+        back.mana = 0.
+    targets = [recovering, back]
+    rng.shuffle(targets)
+    sim.units.extend(targets)
+    assert decide(sim, caster), case
+    assert sim.orders[-1][2] == (back if case == 'both' else recovering,), case
+    totals['burn ' + case] += 1
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('map',type=Path)
@@ -156,12 +218,14 @@ def main():
         rng=random.Random(scenarios)
         breath(sim,rows['ACbc'],rng,totals)
         devour(sim,rows[rng.choice(['ACde','Advm'])],rng,totals)
+        dispel_sleep(sim,rows['Adsm'],rng,totals)
+        burn_target(sim,rows['Ambb'],rng,totals)
         scenarios+=1
         elapsed=time.monotonic()-start
         if elapsed>=next_report:
-            print('SOAK',round(elapsed,1),'seconds',scenarios,'layout/sequence pairs',flush=True)
+            print('SOAK',round(elapsed,1),'seconds',scenarios,'four-case batches',flush=True)
             next_report+=60
-    print('SOAK PASS',datetime.now().astimezone().isoformat(),round(time.monotonic()-start,2),'seconds',scenarios,'pairs',dict(totals),flush=True)
+    print('SOAK PASS',datetime.now().astimezone().isoformat(),round(time.monotonic()-start,2),'seconds',scenarios,'four-case batches',dict(totals),flush=True)
 
 
 if __name__=='__main__':
