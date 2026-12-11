@@ -2795,23 +2795,25 @@ function zzAIC_DoomBuff takes unit u returns nothing
 endfunction
 
 function zzAIC_ProcessUnit takes unit u returns nothing
-    local integer id = GetHandleId(u)
-    local real now = TimerGetElapsed(zzAIC_Clock)
+    local integer id
+    local real now
     local integer order
     local real dx
     local real dy
     local real floorv
-    set zzAIC_StatProcess = zzAIC_StatProcess + 1
-    set zzAIC_LastProcess = zzAIC_LastProcess + 1
     if GetWidgetLife(u) < 0.405 then
         return
     endif
     if IsUnitType(u, UNIT_TYPE_DEAD) then
         return
     endif
+    set zzAIC_StatProcess = zzAIC_StatProcess + 1
+    set zzAIC_LastProcess = zzAIC_LastProcess + 1
     if IsUnitType(u, UNIT_TYPE_STRUCTURE) then
         return
     endif
+    set now = TimerGetElapsed(zzAIC_Clock)
+    set id = GetHandleId(u)
     if IsUnitType(u, UNIT_TYPE_HERO) then
         if zzAIC_Hero == false then
             return
@@ -2830,9 +2832,16 @@ function zzAIC_ProcessUnit takes unit u returns nothing
     if IsUnitHidden(u) then
         return
     endif
+    call zzAIC_DoomBuff(u)
+    set order = GetUnitCurrentOrder(u)
+    // Cold idle units only need buff and pending-restore checks.
+    if order == 0 and now - LoadReal(zzAIC_HT, id, 83) > zzAIC_COMBAT_HOLD then
+        if LoadInteger(zzAIC_HT, id, 10) != 1 then
+            return
+        endif
+    endif
     call zzAIC_TrackState(u)
     set zzAIC_NearCount = 0
-    call zzAIC_DoomBuff(u)
     set dx = GetUnitX(u) - LoadReal(zzAIC_HT, id, 80)
     set dy = GetUnitY(u) - LoadReal(zzAIC_HT, id, 81)
     if (dx * dx + dy * dy) > 400.0 then
@@ -2840,7 +2849,6 @@ function zzAIC_ProcessUnit takes unit u returns nothing
     endif
     call SaveReal(zzAIC_HT, id, 80, GetUnitX(u))
     call SaveReal(zzAIC_HT, id, 81, GetUnitY(u))
-    set order = GetUnitCurrentOrder(u)
     if order == zzAIC_OID_ATTACK then
         call SaveReal(zzAIC_HT, id, 83, now)
     endif
@@ -3007,9 +3015,10 @@ function zzAIC_Main takes nothing returns nothing
     endif
     set zzAIC_Tick = zzAIC_Tick + 1
     set zzAIC_SeenCombat = 0
-    if now >= zzAIC_CleanupAt then
+    // All strides are even: odd phases maintain the 0.50s cleanup cadence
+    // without sharing the phase-zero snapshot tick.
+    if zzAIC_Mod(zzAIC_BatchPhase, 2) == 1 then
         call zzAIC_CleanupState()
-        set zzAIC_CleanupAt = now + 0.50
     endif
     // Enumerate once per complete cycle, then process one bucket per tick.
     // Discover new/transferred units within 0.5 / 1.0 / 1.5 seconds.
@@ -3037,8 +3046,10 @@ function zzAIC_Main takes nothing returns nothing
                     set u = FirstOfGroup(zzAIC_G1)
                     exitwhen u == null
                     call GroupRemoveUnit(zzAIC_G1, u)
-                    call GroupAddUnit(zzAIC_Batches[zzAIC_Mod(n, zzAIC_Stride)], u)
-                    set n = n + 1
+                    if GetWidgetLife(u) >= 0.405 and not IsUnitType(u, UNIT_TYPE_DEAD) then
+                        call GroupAddUnit(zzAIC_Batches[zzAIC_Mod(n, zzAIC_Stride)], u)
+                        set n = n + 1
+                    endif
                 endloop
             endif
             set p = p + 1

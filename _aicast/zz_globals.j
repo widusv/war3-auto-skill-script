@@ -59,7 +59,6 @@
     integer            zzAIC_StateHead                   = 0
     integer            zzAIC_StateCursor                 = 0
     integer            zzAIC_StateCount                  = 0
-    real               zzAIC_CleanupAt                    = 0.00
     integer            zzAIC_StatEnum                    = 0
     integer            zzAIC_StatScan                    = 0
     integer            zzAIC_StatNoTarget                = 0

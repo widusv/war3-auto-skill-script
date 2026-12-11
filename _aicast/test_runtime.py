@@ -401,6 +401,47 @@ clock+=3.;call('ProcessUnit',caster)
 assert updates==['defend','ethereal','immolation','berserk']
 print('PASS player quiet time precedes all four automatic state toggles')
 
+# Cold idle skips registry/position work, but not buffs or pending restores.
+idle = Unit(501)
+idle_calls = Counter()
+idle_env = dict(env, GetUnitCurrentOrder=lambda unit:unit.order,
+    zzAIC_DoomBuff=lambda unit:idle_calls.update(['doom']),
+    zzAIC_TrackState=lambda unit:idle_calls.update(['track']),
+    zzAIC_TryRestore=lambda *args:idle_calls.update(['restore']),
+    zzAIC_TryCast=lambda *args:idle_calls.update(['cast']),
+    GetUnitX=lambda unit:idle_calls.update(['x']) or unit.x,
+    GetUnitY=lambda unit:idle_calls.update(['y']) or unit.y,
+    zzAIC_NearCount=7)
+compile_jass('zzAIC_ProcessUnit', idle_env)
+process = idle_env['zzAIC_ProcessUnit']
+idle.order = 0
+process(idle)
+assert idle_calls == Counter({'doom':1}) and idle_env['zzAIC_NearCount'] == 7
+save(None, idle.handle, 10, 1)
+idle_calls.clear()
+process(idle)
+assert idle_calls == Counter(doom=1, track=1, x=2, y=2, restore=1)
+remove(None, idle.handle, 10)
+# Movement retains displacement protection without evaluating skills.
+idle_calls.clear()
+idle.order = 851986
+idle.x = 21
+process(idle)
+assert idle_calls == Counter(doom=1, track=1, x=2, y=2)
+assert load(None, idle.handle, 82) == clock
+# Attack and idle at the exact combat-hold boundary still evaluate skills.
+idle.order = idle_env['zzAIC_OID_ATTACK']
+process(idle)
+assert idle_calls['cast'] == 1 and load(None, idle.handle, 83) == clock
+idle.order = 0
+clock += idle_env['zzAIC_COMBAT_HOLD']
+process(idle)
+assert idle_calls['cast'] == 2
+clock += .25
+process(idle)
+assert idle_calls['cast'] == 2 and idle_calls['track'] == 3
+print('PASS cold idle skips state/position work; buffs, pending restore, movement and combat boundary preserved')
+
 # Sleep configuration and picker/threshold remain identical to the prior build.
 old_source=subprocess.check_output(['git','show','651d0b9:_aicast/zz_lib.j'],text=True,encoding='utf-8')
 def normalized(text):
@@ -518,6 +559,33 @@ def setup_aoe(text):
     if 'function zzAIC_CountAoe ' in text:
         scenario.compile('CountAoe')
     return scenario
+
+
+# Both death signals exclude corpses; units dying after capture do not count as processed.
+snapshot = Scenario(source)
+snapshot.compile('Main', 'CleanupState', 'ProcessQueued', 'ProcessUnit', 'TrackState')
+snapshot.env.update(GetUnitCurrentOrder=lambda unit:0, zzAIC_DoomBuff=lambda unit:None)
+corpse, flagged, living, late = Unit(601, life=0), Unit(602), Unit(603), Unit(604)
+flagged.dead = True
+snapshot.units = [corpse, flagged, living, late]
+snapshot.call('TrackState', corpse)
+save('units', corpse.handle, 2100, 999.)
+snapshot.call('Main')
+assert snapshot.env['zzAIC_Seen'] == snapshot.env['zzAIC_StatEnum'] == 2
+assert snapshot.env['zzAIC_Batches'][0] == [living]
+assert snapshot.env['zzAIC_Batches'][1] == [late]
+assert snapshot.env['zzAIC_StatProcess'] == 1
+late.dead = True
+snapshot.now += .25
+snapshot.call('Main')
+assert snapshot.env['zzAIC_StatProcess'] == 1 and snapshot.env['zzAIC_LastProcess'] == 0
+assert load('units', corpse.handle, 2100) == 999.
+corpse.life = 500
+snapshot.now += .25
+snapshot.call('Main')
+assert snapshot.env['zzAIC_Batches'][0] == [corpse]
+assert snapshot.env['zzAIC_StatProcess'] == 2 and load('units', corpse.handle, 2100) == 999.
+print('PASS dead units excluded from active snapshots/counts; resurrection retains state and rejoins')
 
 
 # One neighborhood scan preserves the previous two-query eligibility result.
@@ -773,7 +841,7 @@ scenario.call('Main')
 assert scenario.env['zzAIC_LastAoe'][286] == 1
 print('PASS elapsed-time rates, interval reset, rare ability calls and last-tick reset')
 
-# Removed-unit cleanup is throttled to once per second, without changing its budget.
+# Removed-unit cleanup runs on odd phases, without changing its budget.
 scenario = Scenario(source)
 scenario.compile('Main', 'CleanupState', 'ProcessQueued', 'TrackState')
 tracked = [Unit(index + 1) for index in range(40)]
@@ -781,6 +849,10 @@ for unit in tracked:
     scenario.call('TrackState', unit)
     unit.type = 0
 scenario.units = []
+scenario.now = 0.25
+scenario.call('Main')
+assert scenario.env['zzAIC_StateCount'] == 40
+scenario.now += 0.25
 scenario.call('Main')
 assert scenario.env['zzAIC_StateCount'] == 24
 scenario.now += 0.25
@@ -789,7 +861,21 @@ assert scenario.env['zzAIC_StateCount'] == 24
 scenario.now += 0.25
 scenario.call('Main')
 assert scenario.env['zzAIC_StateCount'] == 8
-print('PASS removed-state cleanup runs twice per second, retaining the 16-entry bound')
+for count, stride in ((20, 2), (80, 4), (180, 6)):
+    schedule = Scenario(source)
+    schedule.compile('Main', 'ProcessQueued')
+    schedule.units = [Unit(index + 1) for index in range(count)]
+    schedule.env['zzAIC_Seen'] = count
+    phases = []
+    schedule.env['zzAIC_CleanupState'] = lambda:phases.append(schedule.env['zzAIC_BatchPhase'])
+    for _ in range(12):
+        previous_scans = schedule.counts['player_scans']
+        previous_cleanups = len(phases)
+        schedule.now += .25
+        schedule.call('Main')
+        assert not (schedule.counts['player_scans'] > previous_scans and len(phases) > previous_cleanups)
+    assert phases == list(range(1, stride, 2)) * (12 // stride), phases
+print('PASS cleanup stays off snapshot ticks across all strides and retains the 16-entry bound')
 
 # Long-run churn: each cleanup examines at most 16 entries, retaining corpses.
 state.clear()
