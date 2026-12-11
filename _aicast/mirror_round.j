@@ -355,7 +355,7 @@ function MirrorReport takes nothing returns nothing
     call PauseTimer(meter)
     call PreloadGenClear()
     call PreloadGenStart()
-    call Preload("Round 13. CPU=INSANE human.ai. User Bloodfiend n603 has +1 armor, +2 attack and level-1 ANca cleave (30%, radius 200). CPU Doom Guard has no added attack/armor/pulverize. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
+    call Preload("Round 13. CPU=INSANE human.ai. User Bloodfiend n603 has +1 armor, +2 attack and level-1 ANca cleave (30%, radius 200); user Voidwalker n606 +2 attack; user Fel Stalker nfel +3 attack. CPU Doom Guard has no added attack/armor/pulverize. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
     call Preload(outcome[1])
     call Preload(outcome[2])
     loop
