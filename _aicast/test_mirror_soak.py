@@ -126,6 +126,47 @@ def devour(sim, row, rng, totals):
     totals['devour sequences'] += 1
 
 
+def devour_choice(sim, row, rng, totals):
+    caster = reset_case(sim, row)
+    caster.life = rng.choice([240., caster.maxlife])
+    caster.maxmana = 200.
+    caster.mana = rng.choice([0., 200.])
+    sim.env['zzAIC_DevourUntil'][0] = 0.
+    armored = Unit(2, owner=1, x=-rng.randint(340, 500))
+    armored.buffs['BUfa'] = 1
+    ally = Unit(3, x=rng.randint(340, 500))
+    ally.buffs['BNht'] = 1
+    case = rng.choice(('melee', 'ranged', 'nonattacker', 'ordinary', 'dead', 'immune',
+                       'two enemies', 'friendly armor at risk', 'hard control', 'positive only'))
+    ally.melee_attacker = case not in ('nonattacker', 'ranged')
+    ally.ranged_attacker = case == 'ranged'
+    sim.units.extend([armored, ally])
+    if case == 'ordinary':
+        ally.buffs = {'Bslo': 1}
+    elif case == 'positive only':
+        ally.buffs = {'BUfa': 1}
+    elif case == 'dead':
+        ally.life = 0.
+    elif case == 'immune':
+        ally.magic_immune = True
+    elif case == 'friendly armor at risk':
+        ally.buffs['BUfa'] = 1
+    elif case == 'two enemies':
+        second = Unit(4, owner=1, x=armored.x)
+        second.buffs['Bblo'] = 1
+        sim.units.append(second)
+    elif case == 'hard control':
+        armored.owner = 0
+        armored.buffs = {'BOhx': 1}
+        sim.units.append(Unit(4, owner=1, x=160.))  # Keep the two allied targets in combat.
+    scans = sim.env['zzAIC_StatDevour']
+    assert decide(sim, caster), case
+    expected = ally if case in ('melee', 'ranged') else armored
+    assert sim.orders[-1][2] == (expected.x, expected.y), case
+    assert 1 <= sim.env['zzAIC_StatDevour'] - scans <= 7
+    totals['devour choice ' + case] += 1
+
+
 def dispel_sleep(sim, row, rng, totals):
     caster = reset_case(sim, row)
     ally = Unit(2, x=rng.randint(280, 495))
@@ -218,14 +259,15 @@ def main():
         rng=random.Random(scenarios)
         breath(sim,rows['ACbc'],rng,totals)
         devour(sim,rows[rng.choice(['ACde','Advm'])],rng,totals)
+        devour_choice(sim,rows[rng.choice(['ACde','Advm'])],rng,totals)
         dispel_sleep(sim,rows['Adsm'],rng,totals)
         burn_target(sim,rows['Ambb'],rng,totals)
         scenarios+=1
         elapsed=time.monotonic()-start
         if elapsed>=next_report:
-            print('SOAK',round(elapsed,1),'seconds',scenarios,'four-case batches',flush=True)
+            print('SOAK',round(elapsed,1),'seconds',scenarios,'five-case batches',flush=True)
             next_report+=60
-    print('SOAK PASS',datetime.now().astimezone().isoformat(),round(time.monotonic()-start,2),'seconds',scenarios,'four-case batches',dict(totals),flush=True)
+    print('SOAK PASS',datetime.now().astimezone().isoformat(),round(time.monotonic()-start,2),'seconds',scenarios,'five-case batches',dict(totals),flush=True)
 
 
 if __name__=='__main__':

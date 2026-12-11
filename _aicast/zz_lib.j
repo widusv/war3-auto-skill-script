@@ -274,6 +274,9 @@ function zzAIC_DevourValue takes unit t, player p, integer recovery returns inte
         // Prefer freeing a disabled ally when removable negative magic is present.
         if not enemy and (GetUnitAbilityLevel(t, 'BUsl') > 0 or GetUnitAbilityLevel(t, 'BOhx') > 0 or GetUnitAbilityLevel(t, 'Bply') > 0 or GetUnitAbilityLevel(t, 'BNso') > 0 or GetUnitAbilityLevel(t, 'BNsi') > 0) then
             set value = value + 8
+        elseif not enemy and GetUnitAbilityLevel(t, 'BNht') > 0 and (IsUnitType(t, UNIT_TYPE_MELEE_ATTACKER) or IsUnitType(t, UNIT_TYPE_RANGED_ATTACKER)) then
+            // A single restored attack is worth less than a second dispellable target.
+            set value = value + 2
         endif
     endif
     return value - 3 * risk
@@ -3236,7 +3239,7 @@ function zzAIC_Init takes nothing returns nothing
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 8)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 9)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true
