@@ -1394,3 +1394,69 @@ for label, model in [('old',old_sim), ('R3',round3), ('current',sim)]:
     print(f'DENSE {label}: 1800 simulated seconds, 48 casters/96 enemies, {len(model.orders)} orders, {dict(model.counts)}')
 
 print('All offline checks passed. Native-call counts are workload measurements, not FPS results.')
+
+
+# Real SPELL_FINISH is required before relaxing the inter-spell throttle.
+finish_sim = catalog_scenario(source)
+finish_sim.compile('OnSpellFinish', 'ProcessUnit', 'TryRestore', 'ReissueRecord')
+finished_unit = reset_case(finish_sim, chain)
+finish_sim.env.update(GetTriggerUnit=lambda: finished_unit, GetSpellAbilityId=lambda: chain['id'],
+                      IsUnitIllusion=lambda u: False, IsUnitPaused=lambda u: False,
+                      zzAIC_OID_ATTACK=851983)
+for name in ('DoomBuff', 'DefendUpdate', 'EtherealUpdate', 'ImmolationUpdate', 'BerserkUpdate'):
+    finish_sim.env['zzAIC_' + name] = lambda *args: None
+attempts = []
+finish_sim.env['zzAIC_TryCast'] = lambda *args: attempts.append(finish_sim.now)
+for online, owner, version, ability, active, allowed in (
+    (False, 0, 0, chain['id'], 1, True),
+    (True, 0, 0, chain['id'], 1, False),
+    (False, 1, 0, chain['id'], 1, False),
+    (False, 0, 1, chain['id'], 1, False),
+    (False, 0, 0, armor['id'], 1, False),
+    (False, 0, 0, chain['id'], 0, False),
+):
+    state.clear()
+    finish_sim.now = 100.
+    finished_unit.owner = owner
+    finish_sim.env['zzAIC_Online'] = online
+    finish_sim.call('TrackState', finished_unit)
+    finish_sim.call('CastSuccess', finished_unit, finished_unit.handle, chain['i'], 100.)
+    save('units', finished_unit.handle, 0, version)
+    save('units', finished_unit.handle, 10, active)
+    finish_sim.env['GetSpellAbilityId'] = lambda: ability
+    before = finish_sim.counts['range_scans']
+    finish_sim.call('OnSpellFinish')
+    assert has('units', finished_unit.handle, 89) == allowed
+    assert finish_sim.counts['range_scans'] == before
+finish_sim.env['zzAIC_Online'] = False
+finished_unit.owner = 0
+for completed, elapsed, quiet, hero, current, pending, expected in (
+    (True, .599, False, False, 851983, False, False),
+    (True, .601, False, False, 851983, False, True),
+    (False, .601, False, False, 851983, False, False),
+    (False, 3.01, False, False, 851983, False, True),
+    (True, .601, True, False, 851983, False, False),
+    (True, .601, False, True, 851983, False, False),
+    (True, .601, False, False, 852089, False, False),
+    (True, .601, False, False, 851983, True, False),
+):
+    state.clear()
+    attempts.clear()
+    finish_sim.now = 100.
+    finished_unit.hero = hero
+    finish_sim.env['GetUnitCurrentOrder'] = lambda u: current
+    finish_sim.call('TrackState', finished_unit)
+    finish_sim.call('CastSuccess', finished_unit, finished_unit.handle, chain['i'], 100.)
+    if completed:
+        save('units', finished_unit.handle, 89, 100.)
+    save('units', finished_unit.handle, 10, int(pending))
+    if quiet:
+        save('units', finished_unit.handle, 40, 100.)
+    finish_sim.now += elapsed
+    finish_sim.call('ProcessUnit', finished_unit)
+    assert bool(attempts) == expected, (completed, elapsed, quiet, hero, current, pending)
+# A subsequent acceptance must discard completion from the previous spell.
+save('units', finished_unit.handle, 89, 100.)
+finish_sim.call('CastSuccess', finished_unit, finished_unit.handle, chain['i'], 101.)
+assert not has('units', finished_unit.handle, 89)
+print('PASS SPELL_FINISH ownership/online/command/ability gates, zero-query handler, completion throttle, interrupted/channel fallback and stale-event reset')

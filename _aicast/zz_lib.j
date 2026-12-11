@@ -2395,6 +2395,8 @@ function zzAIC_CastSuccess takes unit u, integer id, integer i, real now returns
     endif
     call SaveReal(zzAIC_HT, id, 2000 + i, now + zzAIC_AbilCd[i])
     call SaveReal(zzAIC_HT, id, 20, now)
+    call SaveInteger(zzAIC_HT, id, 88, zzAIC_AbilId[i])
+    call RemoveSavedReal(zzAIC_HT, id, 89)
     call SaveInteger(zzAIC_HT, id, 10, 1)
     call SaveInteger(zzAIC_HT, id, 11, LoadInteger(zzAIC_HT, id, 0))
     call SaveInteger(zzAIC_HT, id, 12, GetUnitCurrentOrder(u))
@@ -2636,6 +2638,19 @@ function zzAIC_TryRestore takes unit u, integer id, real now returns nothing
     call SaveInteger(zzAIC_HT, id, 10, 0)
 endfunction
 
+// SPELL_FINISH confirms that casting completed, including channeled spells.
+// Keep acceptance-only and interrupted casts on the original three-second gate.
+function zzAIC_OnSpellFinish takes nothing returns nothing
+    local unit u = GetTriggerUnit()
+    local integer id = GetHandleId(u)
+    if not zzAIC_Online and GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER then
+        if LoadInteger(zzAIC_HT, id, 10) == 1 and LoadInteger(zzAIC_HT, id, 11) == LoadInteger(zzAIC_HT, id, 0) and LoadInteger(zzAIC_HT, id, 88) == GetSpellAbilityId() then
+            call SaveReal(zzAIC_HT, id, 89, TimerGetElapsed(zzAIC_Clock))
+        endif
+    endif
+    set u = null
+endfunction
+
 function zzAIC_DoomBuff takes unit u returns nothing
     local integer t = GetUnitTypeId(u)
     if zzAIC_Online then
@@ -2752,7 +2767,9 @@ function zzAIC_ProcessUnit takes unit u returns nothing
         call zzAIC_BerserkUpdate(u, id, now)
     endif
     if now - LoadReal(zzAIC_HT, id, 20) < zzAIC_UNIT_CD then
-        return
+        if not HaveSavedReal(zzAIC_HT, id, 89) or now - LoadReal(zzAIC_HT, id, 89) < zzAIC_RESTORE_MIN then
+            return
+        endif
     endif
     // below PANIC_HP: no mana reserve, cast whatever is available
     if zzAIC_HpPct(u) >= zzAIC_PANIC_HP then
@@ -3271,10 +3288,11 @@ function zzAIC_Init takes nothing returns nothing
     local trigger t7
     local trigger t9
     local trigger attack
+    local trigger finish
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 10)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 11)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true
@@ -3313,6 +3331,7 @@ function zzAIC_Init takes nothing returns nothing
     call TriggerAddAction(t, function zzAIC_OnOrder)
     if not zzAIC_Online then
         set attack = CreateTrigger()
+        set finish = CreateTrigger()
         set i = 0
         loop
             exitwhen i > 15
@@ -3320,9 +3339,11 @@ function zzAIC_Init takes nothing returns nothing
                 set zzAIC_ThreatPlayer = Player(i)
             endif
             call TriggerRegisterPlayerUnitEvent(attack, Player(i), EVENT_PLAYER_UNIT_ATTACKED, null)
+            call TriggerRegisterPlayerUnitEvent(finish, Player(i), EVENT_PLAYER_UNIT_SPELL_FINISH, null)
             set i = i + 1
         endloop
         call TriggerAddAction(attack, function zzAIC_OnAttacked)
+        call TriggerAddAction(finish, function zzAIC_OnSpellFinish)
     endif
     call zzAIC_BuildTable()
     set t3 = CreateTrigger()
