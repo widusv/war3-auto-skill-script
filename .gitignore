@@ -3,12 +3,13 @@
 /*
 !/.gitignore
 !/README.md
+!/文档/
+!/文档/**
 !/_aicast/
 !/自动放技能/
 
 # Default-deny contents of source directory; re-include maintained files only.
 /_aicast/*
-!/_aicast/交接说明.md
 !/_aicast/zz_globals.j
 !/_aicast/zz_lib.j
 !/_aicast/build_patch.py
@@ -53,13 +54,10 @@
 !/自动放技能/安装.bat
 !/自动放技能/卸载.bat
 !/自动放技能/自动放技能源码.txt
-!/SNAPSHOT.md
-!/_aicast/规则审查初稿.md
 
 !/_aicast/test_runtime.py
 !/_aicast/test_mirror_soak.py
 !/_aicast/arena_skill.j
 !/_aicast/release.py
-!/_aicast/技能测试报告.md
 !/_aicast/mirror_round.j
 !/_aicast/mirror_build.py

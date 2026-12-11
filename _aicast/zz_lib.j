@@ -4,6 +4,34 @@
 //          player order recording and order restoration after casting.
 //===========================================================================
 
+function zzAIC_EnemyEligible takes unit t, player p, integer allowstruct, integer groundonly, integer skipimmune returns boolean
+    if GetWidgetLife(t) < 0.405 then
+        return false
+    endif
+    if IsUnitType(t, UNIT_TYPE_STRUCTURE) and (allowstruct == 0) then
+        return false
+    endif
+    if not IsUnitEnemy(t, p) then
+        return false
+    endif
+    if not IsUnitVisible(t, p) then
+        return false
+    endif
+    if UnitIsSleeping(t) then
+        return false
+    endif
+    if GetUnitAbilityLevel(t, 'BNwm') > 0 then
+        return false
+    endif
+    if (groundonly == 1) and IsUnitType(t, UNIT_TYPE_FLYING) then
+        return false
+    endif
+    if (skipimmune == 1) and IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE) then
+        return false
+    endif
+    return true
+endfunction
+
 function zzAIC_FilterEnemy takes nothing returns boolean
     local unit t = GetFilterUnit()
     set zzAIC_StatFilter = zzAIC_StatFilter + 1
@@ -249,7 +277,7 @@ function zzAIC_IsSpellImmune takes unit t returns boolean
 endfunction
 
 // Read dispellable magic from the engine, including map-specific buff IDs.
-function zzAIC_DevourValue takes unit t, player p, integer recovery returns integer
+function zzAIC_DevourValueRaw takes unit t, player p, integer recovery returns integer
     local boolean enemy = IsUnitEnemy(t, p)
     local integer gain
     local integer risk
@@ -282,6 +310,23 @@ function zzAIC_DevourValue takes unit t, player p, integer recovery returns inte
     return value - 3 * risk
 endfunction
 
+// The same units are scored in several overlapping Devour circles. Cache their
+// dispel value only for this one point-selection pass; no result survives it.
+function zzAIC_DevourValue takes unit t, player p, integer recovery returns integer
+    local integer id
+    local integer value
+    if zzAIC_DevourStamp <= 0 then
+        return zzAIC_DevourValueRaw(t, p, recovery)
+    endif
+    set id = GetHandleId(t)
+    if HaveSavedInteger(zzAIC_DevourCache, zzAIC_DevourStamp, id) then
+        return LoadInteger(zzAIC_DevourCache, zzAIC_DevourStamp, id)
+    endif
+    set value = zzAIC_DevourValueRaw(t, p, recovery)
+    call SaveInteger(zzAIC_DevourCache, zzAIC_DevourStamp, id, value)
+    return value
+endfunction
+
 function zzAIC_PickDevourPoint takes unit caster, real rng, real area returns boolean
     local player p = GetOwningPlayer(caster)
     local group anchors = zzAIC_G2
@@ -297,6 +342,10 @@ function zzAIC_PickDevourPoint takes unit caster, real rng, real area returns bo
     local real dx
     local real dy
     local real overlap = RMinBJ(area, zzAIC_DevourRadius[owner]) * 0.5
+    set zzAIC_DevourStamp = zzAIC_DevourStamp + 1
+    if zzAIC_DevourStamp <= 0 then
+        set zzAIC_DevourStamp = 1
+    endif
     if zzAIC_HpPct(caster) < 0.85 then
         set recovery = 3
     endif
@@ -335,6 +384,7 @@ function zzAIC_PickDevourPoint takes unit caster, real rng, real area returns bo
         endif
     endloop
     call GroupClear(anchors)
+    call FlushChildHashtable(zzAIC_DevourCache, zzAIC_DevourStamp)
     set anchor = null
     return best > 0
 endfunction
@@ -860,6 +910,33 @@ function zzAIC_HasBuff takes unit t, integer b1, integer b2, integer b3 returns 
     return false
 endfunction
 
+function zzAIC_ShieldTargetEngaged takes player p, real x, real y returns boolean
+    local group g = zzAIC_G3
+    local unit t
+    local integer allies = 0
+    local boolean enemy = false
+    call GroupClear(g)
+    set zzAIC_StatScan = zzAIC_StatScan + 1
+    call GroupEnumUnitsInRange(g, x, y, 180.0, null)
+    loop
+        set t = FirstOfGroup(g)
+        exitwhen t == null
+        call GroupRemoveUnit(g, t)
+        if IsUnitAlly(t, p) then
+            if GetWidgetLife(t) > 0.405 then
+                set allies = allies + 1
+                if allies > 1 then
+                    call GroupClear(g)
+                    return false
+                endif
+            endif
+        elseif zzAIC_EnemyEligible(t, p, zzAIC_EnumStruct, zzAIC_EnumGround, zzAIC_SkipImmune) then
+            set enemy = true
+        endif
+    endloop
+    return allies <= 1 and enemy
+endfunction
+
 function zzAIC_PickShieldTarget takes unit caster, real rng returns unit
     local group g = zzAIC_G2
     local unit t
@@ -876,13 +953,11 @@ function zzAIC_PickShieldTarget takes unit caster, real rng returns unit
         exitwhen t == null
         call GroupRemoveUnit(g, t)
         if (not IsUnitType(t, UNIT_TYPE_FLYING)) and (t != caster) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) and (GetUnitAbilityLevel(t, 'Blsh') == 0) and zzAIC_Expired(t, now) then
-            if zzAIC_CountOwnUnits(zzAIC_Player, GetUnitX(t), GetUnitY(t), 180.0) <= 1 then
-                if zzAIC_HasEnemyNear(zzAIC_Player, GetUnitX(t), GetUnitY(t), 180.0) then
-                    set sc = 1000 + R2I(GetUnitState(t, UNIT_STATE_MAX_LIFE) * 0.01)
-                    if sc > bn then
-                        set bn = sc
-                        set best = t
-                    endif
+            if zzAIC_ShieldTargetEngaged(zzAIC_Player, GetUnitX(t), GetUnitY(t)) then
+                set sc = 1000 + R2I(GetUnitState(t, UNIT_STATE_MAX_LIFE) * 0.01)
+                if sc > bn then
+                    set bn = sc
+                    set best = t
                 endif
             endif
         endif
@@ -2932,7 +3007,10 @@ function zzAIC_Main takes nothing returns nothing
     endif
     set zzAIC_Tick = zzAIC_Tick + 1
     set zzAIC_SeenCombat = 0
-    call zzAIC_CleanupState()
+    if now >= zzAIC_CleanupAt then
+        call zzAIC_CleanupState()
+        set zzAIC_CleanupAt = now + 0.50
+    endif
     // Enumerate once per complete cycle, then process one bucket per tick.
     // Discover new/transferred units within 0.5 / 1.0 / 1.5 seconds.
     // First processing can take up to 0.75 / 1.75 / 2.75 seconds.
@@ -3322,6 +3400,7 @@ function zzAIC_Init takes nothing returns nothing
     local trigger finish
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
+    set zzAIC_DevourCache = InitHashtable()
     // Round maps check the installed rules before accepting a match.
     call SaveInteger(zzAIC_TypeHT, 0, -1, 13)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()

@@ -1,2 +1,5 @@
-# war3-auto-skill-script
-This script is an auto-skill release script that can free up the player's hands. Right now, I'm just making it for fun, but if anyone wants to use it, they can send it to their AI for analysis and modification.
+# Warcraft III Auto Skill Script
+
+Project documentation is centralized in [`文档/`](文档/), including the project overview, user guide, handoff notes, progress record, skill review and release history.
+
+The installable package is maintained in [`自动放技能/`](自动放技能/). Its root `README.txt` is a generated distribution copy of [`文档/用户手册.md`](文档/用户手册.md).

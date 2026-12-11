@@ -120,7 +120,15 @@ def enumerate_player(group, player, predicate):
     player_enums += 1
     group[:] = [u for u in world if u.owner == player and u.type]
 def enumerate_range(group, x, y, radius, predicate):
-    group[:] = [u for u in world if u.type and u.owner == env['zzAIC_Player'] and u.life >= .405 and (u.x-x)**2 + (u.y-y)**2 <= radius**2]
+    group.clear()
+    for unit in world:
+        if not unit.type or (unit.x-x)**2 + (unit.y-y)**2 > radius**2:
+            continue
+        if predicate is not None:
+            env['filter_unit'] = unit
+            if not predicate():
+                continue
+        group.append(unit)
 def for_group(group, callback):
     global current_enum
     for u in list(group):
@@ -137,12 +145,19 @@ env = dict(GetUnitCurrentOrder=lambda u:851983, GetHandleId=lambda u: u.handle,
     GetWidgetLife=lambda u: float(u.life),
     GetUnitAbilityLevel=lambda u, a: u.buffs.get(a, 0),
     GetUnitState=lambda u, key: float({'life': u.life, 'maxlife': u.maxlife, 'mana': u.mana, 'maxmana': 1000}[key]),
-    IsUnitType=lambda u, key: {'hero':u.hero,'undead':u.undead,'dead':u.life<.405}.get(key, False),
+    IsUnitType=lambda u, key: {
+        'hero':u.hero, 'undead':u.undead, 'dead':u.life<.405,
+        'structure':getattr(u, 'structure', False),
+        'flying':getattr(u, 'flying', False),
+        'magic_immune':getattr(u, 'magic_immune', False),
+    }.get(key, False),
+    IsUnitEnemy=lambda u,p:u.owner != p, IsUnitAlly=lambda u,p:u.owner == p,
+    IsUnitVisible=lambda u,p:True, UnitIsSleeping=lambda u:getattr(u,'sleeping',False),
     GetOwningPlayer=lambda u:u.owner, GetUnitX=lambda u:u.x, GetUnitY=lambda u:u.y,
     GetUnitLevel=lambda u:3,
     SaveUnitHandle=save, SaveReal=save, SaveInteger=save,
     LoadUnitHandle=lambda *a:load(*a, default=None), LoadReal=load, LoadInteger=load,
-    HaveSavedHandle=has, HaveSavedReal=has, RemoveSavedReal=remove, FlushChildHashtable=flush,
+    HaveSavedHandle=has, HaveSavedReal=has, HaveSavedInteger=has, RemoveSavedReal=remove, FlushChildHashtable=flush,
     GroupClear=lambda g:g.clear(), GroupEnumUnitsOfPlayer=enumerate_player,
     GroupEnumUnitsInRange=enumerate_range, FirstOfGroup=lambda g:g[0] if g else None,
     GroupRemoveUnit=lambda g,u:g.remove(u), GroupAddUnit=lambda g,u:g.append(u),
@@ -152,7 +167,7 @@ env = dict(GetUnitCurrentOrder=lambda u:851983, GetHandleId=lambda u: u.handle,
     zzAIC_CountUserPlayers=lambda:1, zzAIC_CountEnemies=count_enemies,
     zzAIC_ProcessUnit=lambda u:visits.update([u.handle]),
     zzAIC_Mod=lambda a,b:a%b, R2I=int, I2R=float,
-    UNIT_TYPE_ANCIENT='ancient', UNIT_TYPE_MECHANICAL='mechanical', UNIT_TYPE_FLYING='flying', UNIT_TYPE_HERO='hero', UNIT_TYPE_UNDEAD='undead', UNIT_TYPE_DEAD='dead',
+    UNIT_TYPE_ANCIENT='ancient', UNIT_TYPE_MECHANICAL='mechanical', UNIT_TYPE_FLYING='flying', UNIT_TYPE_HERO='hero', UNIT_TYPE_UNDEAD='undead', UNIT_TYPE_DEAD='dead', UNIT_TYPE_STRUCTURE='structure', UNIT_TYPE_MAGIC_IMMUNE='magic_immune',
     UNIT_STATE_LIFE='life', UNIT_STATE_MAX_LIFE='maxlife', UNIT_STATE_MANA='mana', UNIT_STATE_MAX_MANA='maxmana')
 for raw in globals_source.splitlines():
     line=raw.strip()
@@ -164,7 +179,7 @@ for raw in globals_source.splitlines():
         env[name]=defaultdict(lambda:0)
     else:
         env[name]=eval(expression(initial),env) if initial else None
-for name in ('TrackState','CleanupState','Reserve','Expired','Ready','NoTarget','DelayCast',
+for name in ('EnemyEligible','TrackState','CleanupState','Reserve','Expired','Ready','NoTarget','DelayCast',
              'CastSuccess','CastOne','NearbyEnemies','ProcessQueued','Main','HasBuff','HpPct','PickHeal'):
     compile_jass('zzAIC_'+name, env)
 def call(name,*args):
@@ -324,17 +339,15 @@ env['zzAIC_Online']=False
 print('PASS first player order, stale target cleanup, synthetic orders and online gate')
 
 # Lightning Shield must reach the dedicated picker through its real role 3 route.
+compile_jass('zzAIC_ShieldTargetEngaged',env)
 compile_jass('zzAIC_PickShieldTarget',env)
-env.update(UnitIsSleeping=lambda u:getattr(u,'sleeping',False),
-    zzAIC_CountOwnUnits=lambda p,x,y,r:1 if x>=100 else 2,
-    zzAIC_HasEnemyNear=lambda p,x,y,r:True)
 reset_registry()
-caster=Unit(500);crowded=Unit(501,x=50);shielded=Unit(502,x=110)
-sleeping=Unit(503,x=120);reserved=Unit(504,x=130);eligible=Unit(505,x=140)
-shielded.buffs['Blsh']=1;sleeping.sleeping=True
-world[:]=[caster,crowded,shielded,sleeping,reserved,eligible]
+caster=Unit(500,x=-100);crowded=Unit(501,x=0);shielded=Unit(502,x=40)
+sleeping=Unit(503,x=10);reserved=Unit(504,x=20);eligible=Unit(505,x=400)
+crowded.owner=1; shielded.buffs['Blsh']=1; sleeping.sleeping=True
+world[:]=[caster,crowded,shielded,sleeping,reserved,eligible,Unit(506,owner=1,x=430)]
 call('Reserve',reserved,clock)
-env['zzAIC_G2']=[]
+env['zzAIC_G2']=[];env['zzAIC_G3']=[]
 assert call('PickShieldTarget',caster,600.) is eligible
 issued=[]
 env['zzAIC_DoTarget']=lambda u,index,target:issued.append((u,index,target)) or True
@@ -443,8 +456,7 @@ class Scenario:
             IsUnitVisible=lambda unit, player:getattr(unit, 'visible', True),
             IsUnitHidden=lambda unit:getattr(unit, 'hidden', False),
             UnitIsSleeping=lambda unit:getattr(unit, 'sleeping', False),
-            UnitCountBuffsEx=lambda u,pos,neg,*flags: sum(u.buffs.get(b,0) for b in
-                (('Bblo','Binf','BUfa') if pos else ()) + (('Bslo','Bcri','BNht','BUsl','BOhx','Bply','BNso','BNsi') if neg else ())),
+            UnitCountBuffsEx=self.count_buffs,
             IsUnitType=self.is_unit_type,
             SquareRoot=math.sqrt,
             zzAIC_ProcessUnit=lambda unit:self.processed.update([unit.handle]),
@@ -454,8 +466,16 @@ class Scenario:
         for kind in ('structure', 'flying', 'magic_immune', 'summoned', 'melee_attacker', 'ranged_attacker'):
             self.env['UNIT_TYPE_' + kind.upper()] = kind
         self.compile('FilterEnemy', 'FilterAlly')
+        if re.search(r'function zzAIC_EnemyEligible takes ', self.text):
+            self.compile('EnemyEligible')
         self.env['zzAIC_FE'] = self.env['zzAIC_FilterEnemy']
         self.env['zzAIC_FA'] = self.env['zzAIC_FilterAlly']
+
+    def count_buffs(self, unit, positive, negative, *flags):
+        self.counts['buff_queries'] += 1
+        return sum(unit.buffs.get(buff, 0) for buff in
+                   (('Bblo', 'Binf', 'BUfa') if positive else ()) +
+                   (('Bslo', 'Bcri', 'BNht', 'BUsl', 'BOhx', 'Bply', 'BNso', 'BNsi') if negative else ()))
 
     @staticmethod
     def is_unit_type(unit, kind):
@@ -499,6 +519,34 @@ def setup_aoe(text):
         scenario.compile('CountAoe')
     return scenario
 
+
+# One neighborhood scan preserves the previous two-query eligibility result.
+scenario = Scenario(source)
+scenario.compile('EnemyEligible', 'ShieldTargetEngaged')
+scenario.env['zzAIC_G3'] = []
+scenario.env['zzAIC_Player'] = 0
+scenario.env['zzAIC_EnumStruct'] = 0
+scenario.env['zzAIC_EnumGround'] = 0
+scenario.env['zzAIC_SkipImmune'] = 1
+for allies, enemies, invalid in ((1, 1, ()), (2, 1, ()), (0, 1, ()), (1, 0, ()),
+                                (1, 1, ('sleeping',)), (1, 1, ('magic_immune',)),
+                                (1, 1, ('hidden',)), (1, 1, ('structure',))):
+    units = [Unit(100 + index) for index in range(allies)]
+    units.extend(Unit(200 + index, owner=1) for index in range(enemies))
+    if invalid:
+        for name in invalid:
+            if name == 'hidden':
+                units[-1].visible = False
+            else:
+                setattr(units[-1], name, True)
+    scenario.units = units
+    before = scenario.counts['range_scans']
+    result = scenario.call('ShieldTargetEngaged', 0, 0., 0.)
+    scans = scenario.counts['range_scans'] - before
+    expected = allies <= 1 and (enemies > 0 and not invalid)
+    assert result == expected, (allies, enemies, invalid, result, expected)
+    assert scans == 1, scans
+print('PASS Lightning Shield neighborhood eligibility across mixed cases; one range scan per candidate')
 
 # Compare actual old/new schedulers, preserving the same ProcessUnit visit rate.
 for unit_count, stride in ((20, 2), (80, 4), (180, 6), (1200, 6)):
@@ -645,7 +693,7 @@ for summons in (False, True):
     state.clear()
     scenario = Scenario(source)
     scenario.compile('CountBuffsOn', 'CountDebuffsOn', 'IsSpellImmune', 'HpPct',
-                     'DevourValue', 'PickDevourPoint', 'ScoreDispel', 'PickDispelPoint')
+                     'DevourValueRaw', 'DevourValue', 'PickDevourPoint', 'ScoreDispel', 'PickDispelPoint')
     caster = Unit(2000, x=-300.)
     enemies = [Unit(index + 1, owner=1, x=index * 5.) for index in range(30)]
     for unit in enemies:
@@ -725,6 +773,24 @@ scenario.call('Main')
 assert scenario.env['zzAIC_LastAoe'][286] == 1
 print('PASS elapsed-time rates, interval reset, rare ability calls and last-tick reset')
 
+# Removed-unit cleanup is throttled to once per second, without changing its budget.
+scenario = Scenario(source)
+scenario.compile('Main', 'CleanupState', 'ProcessQueued', 'TrackState')
+tracked = [Unit(index + 1) for index in range(40)]
+for unit in tracked:
+    scenario.call('TrackState', unit)
+    unit.type = 0
+scenario.units = []
+scenario.call('Main')
+assert scenario.env['zzAIC_StateCount'] == 24
+scenario.now += 0.25
+scenario.call('Main')
+assert scenario.env['zzAIC_StateCount'] == 24
+scenario.now += 0.25
+scenario.call('Main')
+assert scenario.env['zzAIC_StateCount'] == 8
+print('PASS removed-state cleanup runs twice per second, retaining the 16-entry bound')
+
 # Long-run churn: each cleanup examines at most 16 entries, retaining corpses.
 state.clear()
 scenario = Scenario(source)
@@ -783,7 +849,7 @@ assert not sim.call('PickDispelPoint', Unit(1), 500., 200.)
 
 # A friendly debuff is a useful Devour anchor even when every enemy is out of range.
 scenario = Scenario(source)
-scenario.compile('IsSpellImmune', 'HpPct', 'DevourValue', 'PickDevourPoint')
+scenario.compile('IsSpellImmune', 'HpPct', 'DevourValueRaw', 'DevourValue', 'PickDevourPoint')
 caster, ally = Unit(1), Unit(2, x=420.)
 ally.buffs['BNht'] = 1
 scenario.units = [caster, ally]
@@ -825,6 +891,33 @@ for debuff in ('BUsl','BOhx','Bply','BNso','BNsi'):
 ally.buffs = {'BNht': 1}
 assert scenario.call('PickDevourPoint', caster, 600., 200.) and scenario.env['zzAIC_TargetX'] == other.x
 print('PASS Devour prioritizes removable ally control over an otherwise equal target')
+
+# Memoization is scoped to one picker call and must not change its chosen point.
+uncached_source = re.sub(
+    r'function zzAIC_DevourValue takes unit t, player p, integer recovery returns integer\n.*?endfunction',
+    'function zzAIC_DevourValue takes unit t, player p, integer recovery returns integer\n'
+    '    return zzAIC_DevourValueRaw(t, p, recovery)\nendfunction',
+    source,
+    count=1,
+    flags=re.S,
+)
+scenarios = [Scenario(version) for version in (source, uncached_source)]
+results = []
+for sim in scenarios:
+    sim.compile('IsSpellImmune', 'HpPct', 'DevourValueRaw', 'DevourValue', 'PickDevourPoint')
+    caster = Unit(9000, x=-300.)
+    targets = [Unit(index + 1, owner=1, x=index * 5.) for index in range(30)]
+    for target in targets:
+        target.buffs['Bblo'] = 1
+    sim.units = [caster] + targets
+    selected = sim.call('PickDevourPoint', caster, 600., 200.)
+    results.append((selected, sim.env['zzAIC_TargetX'], sim.env['zzAIC_TargetY']))
+assert results[0] == results[1], results
+cached_queries = scenarios[0].counts['buff_queries']
+uncached_queries = scenarios[1].counts['buff_queries']
+assert cached_queries <= 2 * len(scenarios[0].units), (cached_queries, len(scenarios[0].units))
+assert cached_queries < uncached_queries, (cached_queries, uncached_queries)
+print(f'COMPARE Devour buff queries / 30 clustered targets: {uncached_queries} -> {cached_queries}; selected point unchanged')
 
 # Test real dispatch paths rather than just looking for corrected table fields.
 scenario = Scenario(source)
@@ -880,7 +973,7 @@ for current, recorded, version, elapsed, expected in (
     scenario.call('TryRestore', caster, id, 100. + elapsed)
     assert orders == expected and load('units', id, 10) == 0
 print('PASS type-index dispatch and movement/long-channel/non-replay regressions')
-scenario.compile('PickShieldTarget', 'CountOwnUnits')
+scenario.compile('EnemyEligible', 'ShieldTargetEngaged', 'PickShieldTarget')
 caster.x = -250.
 flying = Unit(700, x=40.)
 flying.flying = True
