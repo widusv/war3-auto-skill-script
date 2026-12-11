@@ -1462,7 +1462,7 @@ assert not has('units', finished_unit.handle, 89)
 print('PASS SPELL_FINISH ownership/online/command/ability gates, zero-query handler, completion throttle, interrupted/channel fallback and stale-event reset')
 
 
-# The campaign Bloodfiend durability bonus is player-only and never stacks.
+# Campaign Bloodfiend bonuses are player-only and cleave replacement is retry-safe.
 armor_bonus_env = {
     'zzAIC_Online': False,
     'MAP_CONTROL_USER': 0,
@@ -1472,18 +1472,28 @@ armor_bonus_env = {
     'GetUnitAbilityLevel': lambda u, aid: u.buffs.get(aid, 0),
 }
 armor_additions = []
+failed_bonus_abilities = set()
 def add_armor_bonus(u, aid):
     armor_additions.append(aid)
+    if aid in failed_bonus_abilities:
+        return False
     u.buffs[aid] = 1
     return True
+def remove_old_cleave(u, aid):
+    return u.buffs.pop(aid, 0) > 0
+def set_cleave_level(u, aid, level):
+    u.buffs[aid] = level
+    return level
 armor_bonus_env['UnitAddAbility'] = add_armor_bonus
+armor_bonus_env['UnitRemoveAbility'] = remove_old_cleave
+armor_bonus_env['SetUnitAbilityLevel'] = set_cleave_level
 compile_jass('zzAIC_DoomBuff', armor_bonus_env)
 for unit_type, owner, online, existing, expected in (
-    ('n603', 0, False, (), ('AId2',)),
-    ('n603', 1, False, (), ()),
-    ('n603', 0, True, (), ()),
-    ('n603', 0, False, ('AId2',), ()),
-    ('nfgb', 0, False, (), ()),
+    ('n603', 0, False, ('ACce',), ('AId1', 'AIth', 'ANca')),
+    ('n603', 1, False, ('ACce',), ()),
+    ('n603', 0, True, ('ACce',), ()),
+    ('n603', 0, False, ('AId1', 'AIth', 'ANca'), ()),
+    ('nfgb', 0, False, ('ACce',), ()),
     ('nbal', 0, False, (), ('AIt6', 'AId2', 'ACpv')),
     ('nba2', 0, False, (), ('AItf', 'AIat', 'AId4', 'AId2', 'ACpv', 'Afzy')),
 ):
@@ -1495,4 +1505,22 @@ for unit_type, owner, online, existing, expected in (
     armor_bonus_env['zzAIC_DoomBuff'](bonus_unit)
     armor_bonus_env['zzAIC_DoomBuff'](bonus_unit)
     assert tuple(armor_additions) == expected, (unit_type, owner, online, existing, armor_additions)
-print('PASS Bloodfiend +2 armor player-only/online/original-type/idempotence and existing Doom Guard bonuses')
+    if unit_type == 'n603' and owner == 0 and not online:
+        assert bonus_unit.buffs.get('ANca') == 1 and 'ACce' not in bonus_unit.buffs
+    elif 'ACce' in existing:
+        assert bonus_unit.buffs['ACce'] == 1
+# An unsuccessful replacement must retain the original passive until a retry succeeds.
+bonus_unit = Unit(22001)
+bonus_unit.type = 'n603'
+bonus_unit.buffs = {'ACce': 1}
+armor_bonus_env['zzAIC_Online'] = False
+failed_bonus_abilities.add('ANca')
+armor_bonus_env['zzAIC_DoomBuff'](bonus_unit)
+assert bonus_unit.buffs == {'ACce': 1, 'AId1': 1, 'AIth': 1}
+failed_bonus_abilities.clear()
+armor_bonus_env['zzAIC_DoomBuff'](bonus_unit)
+assert bonus_unit.buffs == {'AId1': 1, 'AIth': 1, 'ANca': 1}
+bonus_unit.buffs.update({'ANca': 3, 'ACce': 1})
+armor_bonus_env['zzAIC_DoomBuff'](bonus_unit)
+assert bonus_unit.buffs == {'AId1': 1, 'AIth': 1, 'ANca': 1}
+print('PASS Bloodfiend +1 armor/+2 attack/level-1 cleave, ownership/online/idempotence/retry and existing Doom Guard bonuses')
