@@ -99,6 +99,7 @@
     boolexpr           zzAIC_FE                           = null
     boolexpr           zzAIC_FA                           = null
     player             zzAIC_Player                       = null
+    player             zzAIC_ThreatPlayer                 = null
     boolean            zzAIC_SelfIssue                    = false
     real               zzAIC_SelfTime                     = 0.00
     integer            zzAIC_SelfId                       = -1

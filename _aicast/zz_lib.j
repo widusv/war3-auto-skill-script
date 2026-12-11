@@ -1361,7 +1361,18 @@ function zzAIC_PickShellAlly takes unit caster, real rng, integer selfok returns
     return best
 endfunction
 
-function zzAIC_PickBuffAlly takes unit caster, real rng, integer buff1, integer buff2, integer buff3, integer selfok returns unit
+// Key 87 stores attack intent. Keys 84-86 belong to Berserk health tracking.
+// An attack event records intent, not damage. No world enumeration is needed.
+function zzAIC_OnAttacked takes nothing returns nothing
+    local unit u = GetTriggerUnit()
+    if not zzAIC_Online and zzAIC_ThreatPlayer != null and IsUnitAlly(u, zzAIC_ThreatPlayer) and IsUnitEnemy(GetAttacker(), GetOwningPlayer(u)) and not IsUnitType(u, UNIT_TYPE_STRUCTURE) then
+        call zzAIC_TrackState(u)
+        call SaveReal(zzAIC_HT, GetHandleId(u), 87, TimerGetElapsed(zzAIC_Clock))
+    endif
+    set u = null
+endfunction
+
+function zzAIC_PickBuffAlly takes unit caster, real rng, integer buff1, integer buff2, integer buff3, integer selfok, boolean emergencyOnly returns unit
     local group g = zzAIC_G2
     local unit t
     local unit best = null
@@ -1379,7 +1390,7 @@ function zzAIC_PickBuffAlly takes unit caster, real rng, integer buff1, integer 
         call GroupRemoveUnit(g, t)
         if ((t != caster) or (selfok == 1)) and (not UnitIsSleeping(t)) and (GetUnitAbilityLevel(t, 'BNwm') == 0) then
             if not zzAIC_HasBuff(t, buff1, buff2, buff3) then
-                if (armor and not IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE) and LoadReal(zzAIC_HT, GetHandleId(t), 202) <= now) or (not armor and zzAIC_HpPct(t) >= 0.30) then
+                if (armor and (not emergencyOnly or zzAIC_HpPct(t) < zzAIC_PANIC_HP) and not IsUnitType(t, UNIT_TYPE_MAGIC_IMMUNE) and LoadReal(zzAIC_HT, GetHandleId(t), 202) <= now and HaveSavedReal(zzAIC_HT, GetHandleId(t), 87) and LoadReal(zzAIC_HT, GetHandleId(t), 87) > now - 4.0) or (not armor and zzAIC_HpPct(t) >= 0.30) then
                     set sc = 0.0
                     if IsUnitType(t, UNIT_TYPE_HERO) then
                         set sc = sc + 200.0
@@ -1845,15 +1856,15 @@ function zzAIC_TryHowl takes unit u, integer i, real now returns integer
                     exitwhen t == null
                     call GroupRemoveUnit(fresh, t)
                     call zzAIC_TrackState(t)
-                    call SaveReal(zzAIC_HT, GetHandleId(t), key, now + 4.0)
+                    call SaveReal(zzAIC_HT, GetHandleId(t), key, now + 0.75)
                 endloop
             endif
         else
             set result = -1
         endif
     elseif allThreats >= needed then
-        // Enough attackers are present, but already covered. Avoid rescanning each short retry.
-        call SaveReal(zzAIC_HT, GetHandleId(u), 3000 + i, now + 3.0)
+        // A cleanse can remove coverage early. Recheck after a bounded short wait.
+        call SaveReal(zzAIC_HT, GetHandleId(u), 3000 + i, now + 1.5)
     endif
     call GroupClear(fresh)
     return result
@@ -1976,6 +1987,25 @@ function zzAIC_TypeIndex takes unit u, real now returns integer
     call SaveInteger(zzAIC_TypeHT, t, 1, n)
     call SaveReal(zzAIC_TypeHT, t, 0, now)
     return n
+endfunction
+
+// Preserve one higher-priority direct spell before spending on optional armor.
+function zzAIC_OffenseReserve takes unit u, real now returns integer
+    local integer n = zzAIC_TypeIndex(u, now)
+    local integer k = 1
+    local integer i
+    local integer t = GetUnitTypeId(u)
+    loop
+        exitwhen k > n
+        set i = LoadInteger(zzAIC_TypeHT, t, 10 + k)
+        if zzAIC_AbilRole[i] == 0 and zzAIC_AbilValid[i] == 1 and zzAIC_AbilAncestral[i] == 0 and zzAIC_AbilShackle[i] == 0 and GetUnitAbilityLevel(u, zzAIC_AbilId[i]) > 0 then
+            if not IsUnitType(u, UNIT_TYPE_HERO) or zzAIC_AbilCd[i] < zzAIC_HERO_ULT_CD then
+                return zzAIC_AbilCost[i]
+            endif
+        endif
+        set k = k + 1
+    endloop
+    return 0
 endfunction
 
 function zzAIC_DelayCast takes unit u, integer i, real now returns boolean
@@ -2197,7 +2227,11 @@ function zzAIC_CastOne takes unit u, integer i, real now returns integer
             elseif zzAIC_AbilOrder[i] == "unholyfrenzy" then
                 set tgt = zzAIC_PickFrenzyAlly(u, zzAIC_AbilRange[i], zzAIC_AbilBuff[i], zzAIC_AbilBuff2[i], zzAIC_AbilBuff3[i], zzAIC_AbilSelf[i])
             else
-                set tgt = zzAIC_PickBuffAlly(u, zzAIC_AbilRange[i], zzAIC_AbilBuff[i], zzAIC_AbilBuff2[i], zzAIC_AbilBuff3[i], zzAIC_AbilSelf[i])
+                set skip = false
+                if zzAIC_AbilOrder[i] == "frostarmor" then
+                    set skip = GetUnitState(u, UNIT_STATE_MANA) - I2R(zzAIC_AbilCost[i]) < I2R(zzAIC_OffenseReserve(u, now))
+                endif
+                set tgt = zzAIC_PickBuffAlly(u, zzAIC_AbilRange[i], zzAIC_AbilBuff[i], zzAIC_AbilBuff2[i], zzAIC_AbilBuff3[i], zzAIC_AbilSelf[i], skip)
             endif
             if tgt != null then
                 if zzAIC_DoTarget(u, i, tgt) then
@@ -2544,13 +2578,13 @@ function zzAIC_TryCast takes unit u, integer id, real now returns boolean
                 call zzAIC_CastRejected(id, best, now)
             endif
         endif
-        return false
+        // An unusable cheap skill must not hide another affordable action.
     endif
     set k = 1
     loop
         exitwhen k > n
         set i = LoadInteger(zzAIC_TypeHT, t, 10 + k)
-        if zzAIC_Ready(u, id, i, mana, now) then
+        if i != best and zzAIC_Ready(u, id, i, mana, now) then
             set res = zzAIC_CastOne(u, i, now)
             if (res == 2) and (zzAIC_MatchStats != null) then
                 call zzAIC_MatchDecision(id, i, 3)
@@ -3236,10 +3270,11 @@ function zzAIC_Init takes nothing returns nothing
     local trigger t6
     local trigger t7
     local trigger t9
+    local trigger attack
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 9)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 10)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true
@@ -3276,6 +3311,19 @@ function zzAIC_Init takes nothing returns nothing
         set i = i + 1
     endloop
     call TriggerAddAction(t, function zzAIC_OnOrder)
+    if not zzAIC_Online then
+        set attack = CreateTrigger()
+        set i = 0
+        loop
+            exitwhen i > 15
+            if GetPlayerController(Player(i)) == MAP_CONTROL_USER and GetPlayerSlotState(Player(i)) == PLAYER_SLOT_STATE_PLAYING then
+                set zzAIC_ThreatPlayer = Player(i)
+            endif
+            call TriggerRegisterPlayerUnitEvent(attack, Player(i), EVENT_PLAYER_UNIT_ATTACKED, null)
+            set i = i + 1
+        endloop
+        call TriggerAddAction(attack, function zzAIC_OnAttacked)
+    endif
     call zzAIC_BuildTable()
     set t3 = CreateTrigger()
     set t2 = CreateTrigger()

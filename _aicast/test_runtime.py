@@ -1048,6 +1048,149 @@ caster = reset_case(sim, row)
 sim.units.extend(Unit(i, owner=1, x=200.+i, life=900.) for i in (1,2,3))
 assert decide(sim, caster) and sim.orders[-1][:2] == ('Point','breathoffire')
 print('PASS per-level Mana Burn cap, low-mana finisher and immediate Breath of Fire')
+# Round 10: the cheap preference must fall through if the preferred skill has no target.
+chain = next(r for r in data if r['id'] == 'ACcl')
+armor = next(r for r in data if r['id'] == 'ACfa')
+devour = next(r for r in data if r['id'] == 'Advm')
+howl_row = next(r for r in data if r['id'] == 'Acht')
+caster = reset_case(sim, armor)
+caster.buffs[chain['id']] = 1
+caster.life, caster.mana = 900., 150.
+sim.units.append(Unit(10, owner=1, x=100.))
+assert decide(sim, caster) and sim.orders[-1][1] == 'chainlightning'
+assert len(sim.orders) == 1
+caster = reset_case(sim, devour)
+caster.buffs[howl_row['id']] = 1
+caster.life, caster.mana = 900., 150.
+for h in range(1,4):
+    enemy = Unit(h, owner=1, x=80.)
+    enemy.melee_attacker = True
+    sim.units.append(enemy)
+assert decide(sim, caster) and sim.orders[-1][1] == howl_row['oid']
+print('PASS cheap no-target fallback to an affordable offensive or defensive skill')
+
+# Armor only protects a recently attacked ally. Optional armor preserves one direct spell.
+for mana, health, recent, expected in [(159.,600.,True,0), (160.,600.,True,1),
+                                       (40.,400.,True,1), (40.,450.,True,0),
+                                       (300.,600.,False,0)]:
+    caster = reset_case(sim, armor)
+    caster.buffs[chain['id']] = 1
+    caster.life, caster.mana = 900., mana
+    patient = Unit(55, life=health)
+    patient.melee_attacker = True
+    sim.units.extend([patient, Unit(56, owner=1, x=100.)])
+    sim.call('TrackState', patient)
+    if recent:
+        save('units', patient.handle, 87, sim.now)
+    scans = sim.counts['range_scans']
+    assert sim.call('CastOne', caster, armor['i'], sim.now) == expected, (mana,health,recent)
+    # Existing near-enemy query + one ally selector, never a per-ally threat scan.
+    assert sim.counts['range_scans'] - scans <= 2
+    if expected:
+        assert sim.orders[-1][2] == (patient,)
+        assert sim.call('CastOne', caster, armor['i'], sim.now) == 0
+        sim.now += .76
+        patient.buffs['BUfa'] = 1
+        assert sim.call('CastOne', caster, armor['i'], sim.now) == 0
+
+caster = reset_case(sim, armor)
+patient = Unit(57, life=800.)
+sim.units.extend([patient, Unit(56, owner=1, x=100.)])
+sim.call('TrackState', patient)
+save('units', patient.handle, 87, sim.now - 4.)
+assert sim.call('CastOne', caster, armor['i'], sim.now) == 0
+save('units', patient.handle, 87, sim.now - 3.99)
+assert sim.call('CastOne', caster, armor['i'], sim.now) == 1
+# A high-scoring healthy hero must not hide a valid emergency patient.
+caster = reset_case(sim, armor)
+caster.buffs[chain['id']] = 1
+caster.life, caster.mana = 900., 100.
+patient = Unit(58, life=400.)
+healthy = Unit(59, hero=True, life=1000.)
+healthy.melee_attacker = True
+sim.units.extend([healthy, patient, Unit(56, owner=1, x=100.)])
+for ally in (healthy, patient):
+    sim.call('TrackState', ally)
+    save('units', ally.handle, 87, sim.now)
+assert sim.call('CastOne', caster, armor['i'], sim.now) == 1
+assert sim.orders[-1][2] == (patient,)
+# An absent timestamp must remain absent during the first four game seconds.
+caster = reset_case(sim, armor)
+sim.now = 1.
+patient = Unit(58, life=800.)
+sim.units.extend([patient, Unit(56, owner=1, x=100.)])
+assert sim.call('CastOne', caster, armor['i'], sim.now) == 0
+sim.call('TrackState', patient)
+save('units', patient.handle, 87, 0.)
+assert sim.call('CastOne', caster, armor['i'], sim.now) == 1
+print('PASS armor threat expiry, exact mana boundaries, crisis exception and reservation/buff deduplication')
+
+# Attack intent records no damage and does not issue orders or enumerate units.
+sim.compile('OnAttacked')
+caster = reset_case(sim, armor)
+attacker = Unit(61, owner=1)
+sim.env.update(GetTriggerUnit=lambda:caster, GetAttacker=lambda:attacker, zzAIC_ThreatPlayer=0)
+before_scans = sim.counts['range_scans']
+sim.call('OnAttacked')
+assert load('units',caster.handle,87) == sim.now
+for online, owner, attacker_owner, structure in [(True,0,1,False), (False,1,0,False),
+                                               (False,0,0,False), (False,0,1,True)]:
+    state.clear()
+    sim.env['zzAIC_Online'] = online
+    caster.owner, attacker.owner, caster.structure = owner, attacker_owner, structure
+    sim.call('OnAttacked')
+    assert load('units',caster.handle,87) == 0
+assert sim.counts['range_scans'] == before_scans and not sim.orders
+sim.env['zzAIC_Online'] = False
+caster.owner, attacker.owner, caster.structure = 2, 1, False
+saved_ally = sim.env['IsUnitAlly']
+saved_enemy = sim.env['IsUnitEnemy']
+sim.env['IsUnitAlly'] = lambda u,p: u.owner in (0,2) and p == 0
+sim.env['IsUnitEnemy'] = lambda u,p: u.owner == 1 and p in (0,2)
+sim.call('OnAttacked')
+assert load('units',caster.handle,87) == sim.now
+assert sim.counts['range_scans'] == before_scans and not sim.orders
+sim.env['IsUnitAlly'], sim.env['IsUnitEnemy'] = saved_ally, saved_enemy
+print('PASS attack-intent telemetry online/ownership/alliance/structure gates with zero range queries')
+
+# Berserk keeps an HP snapshot in key 84. Attack intent must have its own key.
+sim.compile('BerserkUpdate')
+caster = reset_case(sim, armor)
+patient = Unit(62, life=800.)
+patient.buffs.update(Absk=1, Bbsk=1)
+attacker = Unit(63, owner=1, x=100.)
+sim.units.extend([patient, attacker])
+sim.env.update(GetTriggerUnit=lambda:patient, GetAttacker=lambda:attacker, zzAIC_ThreatPlayer=0)
+sim.call('TrackState', patient)
+save('units', patient.handle, 84, 900.)
+sim.call('OnAttacked')
+assert load('units', patient.handle, 84) == 900.
+assert load('units', patient.handle, 87) == sim.now
+sim.call('BerserkUpdate', patient, patient.handle, sim.now)
+assert load('units', patient.handle, 84) == 800.
+assert load('units', patient.handle, 85) == sim.now
+assert load('units', patient.handle, 87) == sim.now
+assert sim.call('CastOne', caster, armor['i'], sim.now) == 1
+sim.now += 4.01
+assert sim.call('CastOne', caster, armor['i'], sim.now) == 0
+assert load('units', patient.handle, 84) == 800.
+assert len(sim.orders) == 1
+print('PASS Berserk HP snapshot and armor threat time remain independent on the same unit')
+
+# Shared Howl protection expires after the cast-animation window, not four seconds.
+caster = reset_case(sim, howl_row)
+foes = [Unit(h, owner=1, x=80.) for h in (1,2)]
+for foe in foes: foe.melee_attacker = True
+sim.units.extend(foes)
+assert sim.call('CastOne', caster, howl_row['i'], sim.now) == 1
+assert sim.call('CastOne', caster, howl_row['i'], sim.now+.74) == 0
+# Buff persists past the reservation, so the caster must still hold fire.
+for foe in foes: foe.buffs['BNht'] = 1
+assert sim.call('CastOne', caster, howl_row['i'], sim.now+.76) == 0
+for foe in foes: foe.buffs.clear()
+assert sim.call('CastOne', caster, howl_row['i'], sim.now+.76) == 1
+print('PASS Howl same-slice deduplication, actual-buff coverage and early-cleanse response')
+
 damage_orders = set('chainlightning deathcoil fingerofdeath firebolt forkedlightning frostnova manaburn thunderbolt blizzard breathoffire breathoffrost carrionswarm clusterrockets flamestrike impale monsoon rainofchaos rainoffire shockwave acidbomb entanglingroots shadowstrike soulburn fanofknives stomp thunderclap aerialshackles'.split())
 for row in data:
     i, order = row['i'], row['order']
@@ -1086,6 +1229,9 @@ for row in data:
         allies[0].x = 10.
     if order == 'cloud':
         enemies[-1].structure = True
+    if order == 'frostarmor':
+        sim.call('TrackState', allies[0])
+        save('units', allies[0].handle, 87, sim.now + 2.)
     sim.units.extend(enemies + allies)
     decide(sim, caster, 3.)
     if not sim.orders:
@@ -1174,7 +1320,7 @@ howl = lambda: sim.call('TryHowl', caster, row['i'], sim.now)
 for foe in foes[2:]: foe.buffs['BNht'] = 1
 assert howl() == 0  # Two new threats among six already mostly covered.
 sim.call('NoTarget', caster.handle, row['i'], sim.now)
-assert load('units',caster.handle,3000 + row['i']) == sim.now + 3.
+assert load('units',caster.handle,3000 + row['i']) == sim.now + 1.5
 sim.units = [caster, *foes[:2]]
 caster.mana = 100.
 assert howl() == 0

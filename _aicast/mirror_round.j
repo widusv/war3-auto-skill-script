@@ -33,6 +33,9 @@ globals
     string array windows
     integer windowCount = 0
     string reportPath = ""
+    string array spellTrace
+    integer traceCount = 0
+    integer traceDropped = 0
 endglobals
 
 function MirrorLane takes unit u returns integer
@@ -62,6 +65,35 @@ function MirrorBegin takes nothing returns nothing
     endif
 endfunction
 
+// Values are read at the event itself. They are not reconstructed damage or recovery.
+function MirrorTrace takes unit u, integer aid, string stage returns nothing
+    local integer slot = LoadInteger(book,5,GetHandleId(u))
+    local unit target
+    local integer targetSlot = 0
+    if slot <= 0 or finished[MirrorLane(u)] then
+        return
+    endif
+    if traceCount >= 1024 then
+        set traceDropped = traceDropped + 1
+        return
+    endif
+    set target = GetSpellTargetUnit()
+    if target != null then
+        set targetSlot = LoadInteger(book,5,GetHandleId(target))
+    endif
+    set spellTrace[traceCount] = "t=" + R2S(TimerGetElapsed(zzAIC_Clock)) + " " + stage + " roster=" + I2S(slot) + " aid=" + I2S(aid) + " hp=" + R2S(GetWidgetLife(u)) + " mana=" + R2S(GetUnitState(u,UNIT_STATE_MANA)) + " target-roster=" + I2S(targetSlot) + " point=" + R2S(GetSpellTargetX()) + "," + R2S(GetSpellTargetY())
+    set traceCount = traceCount + 1
+    set target = null
+endfunction
+
+function MirrorTraceCast takes nothing returns nothing
+    call MirrorTrace(GetTriggerUnit(),GetSpellAbilityId(),"cast")
+endfunction
+
+function MirrorTraceEnd takes nothing returns nothing
+    call MirrorTrace(GetTriggerUnit(),GetSpellAbilityId(),"endcast")
+endfunction
+
 function MirrorEffect takes nothing returns nothing
     local unit u = GetTriggerUnit()
     local integer lane = MirrorLane(u)
@@ -77,6 +109,7 @@ function MirrorEffect takes nothing returns nothing
     local integer slot
     local unit primary
     if not finished[lane] then
+        call MirrorTrace(u,aid,"effect")
         call MirrorBegin()
         call MirrorSpell(lane, aid)
         set slot = LoadInteger(book,5,GetHandleId(u))
@@ -322,7 +355,7 @@ function MirrorReport takes nothing returns nothing
     call PauseTimer(meter)
     call PreloadGenClear()
     call PreloadGenStart()
-    call Preload("Round 9. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
+    call Preload("Round 10. CPU=INSANE human.ai. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
     call Preload(outcome[1])
     call Preload(outcome[2])
     loop
@@ -351,6 +384,13 @@ function MirrorReport takes nothing returns nothing
         if windows[360+ModuloInteger(i,120)] != "" then
             call Preload("point-picker rawcode=calls:" + windows[360+ModuloInteger(i,120)])
         endif
+        set i = i + 1
+    endloop
+    call Preload("Spell trace roster=1..48 as listed above; cast/effect/endcast; event mana/HP only. dropped=" + I2S(traceDropped))
+    set i = 0
+    loop
+        exitwhen i >= traceCount
+        call Preload(spellTrace[i])
         set i = i + 1
     endloop
     call Preload("END")
@@ -475,6 +515,7 @@ function main takes nothing returns nothing
     local trigger change = CreateTrigger()
     local trigger castStart = CreateTrigger()
     local trigger spellEvent = CreateTrigger()
+    local trigger spellEnd = CreateTrigger()
     local trigger attack = CreateTrigger()
     local trigger chat = CreateTrigger()
     local integer i = 0
@@ -487,8 +528,8 @@ function main takes nothing returns nothing
         call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"本局未开始。请从单人自定义游戏大厅进入，玩家 2 选择电脑（疯狂）。")
         return
     endif
-    if LoadInteger(zzAIC_TypeHT,0,-1) != 9 then
-        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 9 轮补丁，再重开本图。本场不计入。")
+    if LoadInteger(zzAIC_TypeHT,0,-1) != 10 then
+        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 10 轮补丁，再重开本图。本场不计入。")
         return
     endif
     set book = InitHashtable()
@@ -498,13 +539,13 @@ function main takes nothing returns nothing
     set arena[1] = Rect(-4096.,0.,4096.,4096.)
     set arena[2] = Rect(-4096.,-4096.,4096.,0.)
     call ReloadGameCachesFromDisk()
-    set cache = InitGameCache("AICMirrorRound9.w3v")
+    set cache = InitGameCache("AICMirrorRound10.w3v")
     set run = GetStoredInteger(cache,"reports","sequence") + 1
     call StoreInteger(cache,"reports","sequence",run)
     if SaveGameCache(cache) then
-        set reportPath = "AICMirror-R9-" + I2S(run) + ".pld"
+        set reportPath = "AICMirror-R10-" + I2S(run) + ".pld"
     else
-        set reportPath = "AICMirror-R9-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
+        set reportPath = "AICMirror-R10-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
     endif
     call SetPlayerHandicap(Player(0),1.)
     call SetPlayerHandicap(Player(1),1.)
@@ -523,11 +564,14 @@ function main takes nothing returns nothing
         call TriggerRegisterPlayerUnitEvent(change,Player(i),EVENT_PLAYER_UNIT_CHANGE_OWNER,null)
         call TriggerRegisterPlayerUnitEvent(castStart,Player(i),EVENT_PLAYER_UNIT_SPELL_CAST,null)
         call TriggerRegisterPlayerUnitEvent(spellEvent,Player(i),EVENT_PLAYER_UNIT_SPELL_EFFECT,null)
+        call TriggerRegisterPlayerUnitEvent(spellEnd,Player(i),EVENT_PLAYER_UNIT_SPELL_ENDCAST,null)
         call TriggerRegisterPlayerUnitEvent(attack,Player(i),EVENT_PLAYER_UNIT_ATTACKED,null)
         set i = i + 1
     endloop
     call TriggerAddAction(change,function MirrorChanged)
     call TriggerAddAction(castStart,function MirrorDevourStart)
+    call TriggerAddAction(castStart,function MirrorTraceCast)
+    call TriggerAddAction(spellEnd,function MirrorTraceEnd)
     call TriggerAddAction(spellEvent,function MirrorEffect)
     call TriggerAddAction(attack,function MirrorBegin)
     call TriggerRegisterPlayerChatEvent(chat,Player(0),"!stat",true)
@@ -539,7 +583,7 @@ function main takes nothing returns nothing
 endfunction
 
 function config takes nothing returns nothing
-    call SetMapName("恶魔镜像 第9轮")
+    call SetMapName("恶魔镜像 第10轮")
     call SetMapDescription("上 A 下 B，各 12 对 12。玩家 2 请选择电脑（疯狂）。")
     call SetPlayers(2)
     call SetTeams(2)

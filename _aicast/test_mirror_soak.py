@@ -14,7 +14,7 @@ import struct
 import time
 
 from mpq_patch import Archive
-from test_runtime import Unit, catalog_scenario, data, decide, reset_case, root
+from test_runtime import Unit, catalog_scenario, data, decide, reset_case, root, save
 
 
 def check_objects(map_path, rows):
@@ -227,6 +227,81 @@ def burn_target(sim, row, rng, totals):
     totals['burn ' + case] += 1
 
 
+
+def armor_budget(sim, rows, rng, totals):
+    row = rows['ACfa']
+    caster = reset_case(sim, row)
+    offensive = rng.choice((True, False))
+    if offensive:
+        caster.buffs['ACcl'] = 1
+    caster.life = 900.
+    caster.mana = rng.choice((40., 119., 120., 159., 159.99, 160., 200., 400.))
+    caster.maxmana = 400.
+    patient = Unit(55, life=rng.choice((400., 449.99, 450., 800., 1000.)))
+    patient.melee_attacker = True
+    caster.x = rng.randint(-1500, 1500)
+    patient.x = caster.x + rng.randint(50, 500)
+    foe = Unit(56, owner=1, x=caster.x + 100.)
+    sim.units.extend((patient, foe))
+    sim.now = rng.choice((1., 100., 10000.))
+    age = rng.choice((None, 0., 3.99, 4., 4.01))
+    if age is not None:
+        sim.call('TrackState', patient)
+        save('units', patient.handle, 87, sim.now-age)
+    covered = rng.choice((False, False, True))
+    if covered:
+        patient.buffs['BUfa'] = 1
+    reserved = rng.choice((False, False, True))
+    if reserved:
+        sim.call('TrackState', patient)
+        save('units', patient.handle, 202, sim.now+.75)
+    reserve = rows['ACcl']['cost'] if offensive else 0
+    expected = (age is not None and age < 4. and not covered and not reserved
+                and (patient.life/patient.maxlife < .45 or caster.mana-row['cost'] >= reserve))
+    scans = sim.counts['range_scans']
+    assert sim.call('CastOne', caster, row['i'], sim.now) == int(expected)
+    assert sim.counts['range_scans']-scans <= 2
+    assert len(sim.orders) == int(expected)
+    totals['armor permitted' if expected else 'armor withheld'] += 1
+
+
+def howl_coverage(sim, row, rng, totals):
+    caster = reset_case(sim, row)
+    caster.mana = 200.
+    foes = [Unit(h, owner=1, x=rng.randint(30, 200)) for h in (1, 2, 3)]
+    for foe in foes:
+        foe.melee_attacker = True
+    sim.units.extend(foes)
+    assert sim.call('CastOne', caster, row['i'], sim.now) == 1
+    wait = rng.choice((.1, .74, .75, .76, 1.5))
+    buffed = rng.choice((False, True))
+    if buffed:
+        for foe in foes:
+            foe.buffs['BNht'] = 1
+    expected = wait >= .75 and not buffed
+    assert sim.call('CastOne', caster, row['i'], sim.now+wait) == int(expected)
+    assert len(sim.orders) == 1+int(expected)
+    totals['howl early cleanse' if expected else 'howl coverage held'] += 1
+
+
+def cheap_fallback(sim, rows, rng, totals):
+    armor, chain = rows['ACfa'], rows['ACcl']
+    caster = reset_case(sim, armor)
+    caster.buffs['ACcl'] = 1
+    caster.life = 900.
+    caster.maxmana = 1000.
+    caster.mana = rng.choice((119., 120., 150., 299.))
+    foe = Unit(1, owner=1, x=rng.randint(30, 400))
+    foe.magic_immune = rng.choice((False, True))
+    sim.units.append(foe)
+    expected = caster.mana >= chain['cost'] and not foe.magic_immune
+    assert decide(sim, caster) == expected
+    assert len(sim.orders) == int(expected)
+    if expected:
+        assert sim.orders[-1][1] == 'chainlightning'
+    totals['cheap fallback cast' if expected else 'cheap fallback withheld'] += 1
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('map',type=Path)
@@ -262,12 +337,15 @@ def main():
         devour_choice(sim,rows[rng.choice(['ACde','Advm'])],rng,totals)
         dispel_sleep(sim,rows['Adsm'],rng,totals)
         burn_target(sim,rows['Ambb'],rng,totals)
+        armor_budget(sim,rows,rng,totals)
+        howl_coverage(sim,rows['Acht'],rng,totals)
+        cheap_fallback(sim,rows,rng,totals)
         scenarios+=1
         elapsed=time.monotonic()-start
         if elapsed>=next_report:
-            print('SOAK',round(elapsed,1),'seconds',scenarios,'five-case batches',flush=True)
+            print('SOAK',round(elapsed,1),'seconds',scenarios,'eight-case batches',flush=True)
             next_report+=60
-    print('SOAK PASS',datetime.now().astimezone().isoformat(),round(time.monotonic()-start,2),'seconds',scenarios,'five-case batches',dict(totals),flush=True)
+    print('SOAK PASS',datetime.now().astimezone().isoformat(),round(time.monotonic()-start,2),'seconds',scenarios,'eight-case batches',dict(totals),flush=True)
 
 
 if __name__=='__main__':
