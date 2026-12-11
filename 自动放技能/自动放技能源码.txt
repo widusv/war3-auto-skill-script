@@ -2871,13 +2871,13 @@ function zzAIC_DoomBuff takes unit u returns nothing
             call UnitAddAbility(u, 'ACpv')
         endif
     elseif t == 'n603' then
-        // Campaign Bloodfiend: player-only +1 armor, +2 attack and level-1 cleave.
+        // Campaign Bloodfiend: player-only +1 armor, +1 attack and level-1 cleave.
         if GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER then
             if GetUnitAbilityLevel(u, 'AId1') == 0 then
                 call UnitAddAbility(u, 'AId1')
             endif
-            if GetUnitAbilityLevel(u, 'AIth') == 0 then
-                call UnitAddAbility(u, 'AIth')
+            if GetUnitAbilityLevel(u, 'AItg') == 0 then
+                call UnitAddAbility(u, 'AItg')
             endif
             if GetUnitAbilityLevel(u, 'ANca') == 0 then
                 call UnitAddAbility(u, 'ANca')
@@ -2892,14 +2892,14 @@ function zzAIC_DoomBuff takes unit u returns nothing
             endif
         endif
     elseif t == 'n606' then
-        // Campaign Voidwalker: player-only +2 attack.
-        if GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER and GetUnitAbilityLevel(u, 'AIth') == 0 then
-            call UnitAddAbility(u, 'AIth')
+        // Campaign Voidwalker: player-only +1 attack.
+        if GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER and GetUnitAbilityLevel(u, 'AItg') == 0 then
+            call UnitAddAbility(u, 'AItg')
         endif
     elseif t == 'nfel' then
-        // Fel Stalker: player-only +3 attack.
-        if GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER and GetUnitAbilityLevel(u, 'AIat') == 0 then
-            call UnitAddAbility(u, 'AIat')
+        // Fel Stalker: player-only +2 attack.
+        if GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER and GetUnitAbilityLevel(u, 'AIth') == 0 then
+            call UnitAddAbility(u, 'AIth')
         endif
     elseif t == 'nba2' then
         if GetUnitAbilityLevel(u, 'AItf') == 0 then

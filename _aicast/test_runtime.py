@@ -1489,18 +1489,18 @@ armor_bonus_env['UnitRemoveAbility'] = remove_old_cleave
 armor_bonus_env['SetUnitAbilityLevel'] = set_cleave_level
 compile_jass('zzAIC_DoomBuff', armor_bonus_env)
 for unit_type, owner, online, existing, expected in (
-    ('n603', 0, False, ('ACce',), ('AId1', 'AIth', 'ANca')),
+    ('n603', 0, False, ('ACce',), ('AId1', 'AItg', 'ANca')),
     ('n603', 1, False, ('ACce',), ()),
     ('n603', 0, True, ('ACce',), ()),
-    ('n603', 0, False, ('AId1', 'AIth', 'ANca'), ()),
-    ('n606', 0, False, (), ('AIth',)),
+    ('n603', 0, False, ('AId1', 'AItg', 'ANca'), ()),
+    ('n606', 0, False, (), ('AItg',)),
     ('n606', 1, False, (), ()),
     ('n606', 0, True, (), ()),
-    ('n606', 0, False, ('AIth',), ()),
-    ('nfel', 0, False, (), ('AIat',)),
+    ('n606', 0, False, ('AItg',), ()),
+    ('nfel', 0, False, (), ('AIth',)),
     ('nfel', 1, False, (), ()),
     ('nfel', 0, True, (), ()),
-    ('nfel', 0, False, ('AIat',), ()),
+    ('nfel', 0, False, ('AIth',), ()),
     ('nfgb', 0, False, ('ACce',), ()),
     ('nbal', 0, False, (), ('AIt6', 'AId2', 'ACpv')),
     ('nba2', 0, False, (), ('AItf', 'AIat', 'AId4', 'AId2', 'ACpv', 'Afzy')),
@@ -1524,11 +1524,11 @@ bonus_unit.buffs = {'ACce': 1}
 armor_bonus_env['zzAIC_Online'] = False
 failed_bonus_abilities.add('ANca')
 armor_bonus_env['zzAIC_DoomBuff'](bonus_unit)
-assert bonus_unit.buffs == {'ACce': 1, 'AId1': 1, 'AIth': 1}
+assert bonus_unit.buffs == {'ACce': 1, 'AId1': 1, 'AItg': 1}
 failed_bonus_abilities.clear()
 armor_bonus_env['zzAIC_DoomBuff'](bonus_unit)
-assert bonus_unit.buffs == {'AId1': 1, 'AIth': 1, 'ANca': 1}
+assert bonus_unit.buffs == {'AId1': 1, 'AItg': 1, 'ANca': 1}
 bonus_unit.buffs.update({'ANca': 3, 'ACce': 1})
 armor_bonus_env['zzAIC_DoomBuff'](bonus_unit)
-assert bonus_unit.buffs == {'AId1': 1, 'AIth': 1, 'ANca': 1}
+assert bonus_unit.buffs == {'AId1': 1, 'AItg': 1, 'ANca': 1}
 print('PASS campaign Bloodfiend/ Voidwalker/ Fel Stalker player-only bonuses, ownership/online/idempotence/retry and existing Doom Guard bonuses')
