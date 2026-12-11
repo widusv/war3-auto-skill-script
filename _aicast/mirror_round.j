@@ -355,7 +355,7 @@ function MirrorReport takes nothing returns nothing
     call PauseTimer(meter)
     call PreloadGenClear()
     call PreloadGenStart()
-    call Preload("Round 11. CPU=INSANE human.ai. CPU Doom Guard has no added attack/armor/pulverize. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
+    call Preload("Round 12. CPU=INSANE human.ai. User Bloodfiend n603 has +2 armor. CPU Doom Guard has no added attack/armor/pulverize. Effects=SPELL_EFFECT; decision counters=user mod only. CPU rejects/skips unavailable.")
     call Preload(outcome[1])
     call Preload(outcome[2])
     loop
@@ -530,8 +530,8 @@ function main takes nothing returns nothing
         call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"本局未开始。请从单人自定义游戏大厅进入，玩家 2 选择电脑（疯狂）。")
         return
     endif
-    if LoadInteger(zzAIC_TypeHT,0,-1) != 11 then
-        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 11 轮补丁，再重开本图。本场不计入。")
+    if LoadInteger(zzAIC_TypeHT,0,-1) != 12 then
+        call DisplayTimedTextToPlayer(Player(0),0.,0.,3600.,"请退出游戏并安装第 12 轮补丁，再重开本图。本场不计入。")
         return
     endif
     set book = InitHashtable()
@@ -541,13 +541,13 @@ function main takes nothing returns nothing
     set arena[1] = Rect(-4096.,0.,4096.,4096.)
     set arena[2] = Rect(-4096.,-4096.,4096.,0.)
     call ReloadGameCachesFromDisk()
-    set cache = InitGameCache("AICMirrorRound11.w3v")
+    set cache = InitGameCache("AICMirrorRound12.w3v")
     set run = GetStoredInteger(cache,"reports","sequence") + 1
     call StoreInteger(cache,"reports","sequence",run)
     if SaveGameCache(cache) then
-        set reportPath = "AICMirror-R11-" + I2S(run) + ".pld"
+        set reportPath = "AICMirror-R12-" + I2S(run) + ".pld"
     else
-        set reportPath = "AICMirror-R11-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
+        set reportPath = "AICMirror-R12-fallback-" + I2S(GetRandomInt(1,2000000000)) + ".pld"
     endif
     call SetPlayerHandicap(Player(0),1.)
     call SetPlayerHandicap(Player(1),1.)

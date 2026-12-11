@@ -1460,3 +1460,39 @@ save('units', finished_unit.handle, 89, 100.)
 finish_sim.call('CastSuccess', finished_unit, finished_unit.handle, chain['i'], 101.)
 assert not has('units', finished_unit.handle, 89)
 print('PASS SPELL_FINISH ownership/online/command/ability gates, zero-query handler, completion throttle, interrupted/channel fallback and stale-event reset')
+
+
+# The campaign Bloodfiend durability bonus is player-only and never stacks.
+armor_bonus_env = {
+    'zzAIC_Online': False,
+    'MAP_CONTROL_USER': 0,
+    'GetUnitTypeId': lambda u: u.type,
+    'GetOwningPlayer': lambda u: u.owner,
+    'GetPlayerController': lambda p: p,
+    'GetUnitAbilityLevel': lambda u, aid: u.buffs.get(aid, 0),
+}
+armor_additions = []
+def add_armor_bonus(u, aid):
+    armor_additions.append(aid)
+    u.buffs[aid] = 1
+    return True
+armor_bonus_env['UnitAddAbility'] = add_armor_bonus
+compile_jass('zzAIC_DoomBuff', armor_bonus_env)
+for unit_type, owner, online, existing, expected in (
+    ('n603', 0, False, (), ('AId2',)),
+    ('n603', 1, False, (), ()),
+    ('n603', 0, True, (), ()),
+    ('n603', 0, False, ('AId2',), ()),
+    ('nfgb', 0, False, (), ()),
+    ('nbal', 0, False, (), ('AIt6', 'AId2', 'ACpv')),
+    ('nba2', 0, False, (), ('AItf', 'AIat', 'AId4', 'AId2', 'ACpv', 'Afzy')),
+):
+    bonus_unit = Unit(22000, owner=owner)
+    bonus_unit.type = unit_type
+    bonus_unit.buffs = dict.fromkeys(existing, 1)
+    armor_additions.clear()
+    armor_bonus_env['zzAIC_Online'] = online
+    armor_bonus_env['zzAIC_DoomBuff'](bonus_unit)
+    armor_bonus_env['zzAIC_DoomBuff'](bonus_unit)
+    assert tuple(armor_additions) == expected, (unit_type, owner, online, existing, armor_additions)
+print('PASS Bloodfiend +2 armor player-only/online/original-type/idempotence and existing Doom Guard bonuses')

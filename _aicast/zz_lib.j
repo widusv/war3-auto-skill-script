@@ -2666,6 +2666,11 @@ function zzAIC_DoomBuff takes unit u returns nothing
         if GetUnitAbilityLevel(u, 'ACpv') == 0 then
             call UnitAddAbility(u, 'ACpv')
         endif
+    elseif t == 'n603' then
+        // Campaign Bloodfiend: a small, player-only physical durability bonus.
+        if GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER and GetUnitAbilityLevel(u, 'AId2') == 0 then
+            call UnitAddAbility(u, 'AId2')
+        endif
     elseif t == 'nba2' then
         if GetUnitAbilityLevel(u, 'AItf') == 0 then
             call UnitAddAbility(u, 'AItf')
@@ -3292,7 +3297,7 @@ function zzAIC_Init takes nothing returns nothing
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 11)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 12)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true
