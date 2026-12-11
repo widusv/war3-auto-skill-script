@@ -2666,6 +2666,37 @@ function zzAIC_DoomBuff takes unit u returns nothing
         if GetUnitAbilityLevel(u, 'ACpv') == 0 then
             call UnitAddAbility(u, 'ACpv')
         endif
+    elseif t == 'n603' then
+        // Campaign Bloodfiend: player-only +1 armor, +2 attack and level-1 cleave.
+        if GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER then
+            if GetUnitAbilityLevel(u, 'AId1') == 0 then
+                call UnitAddAbility(u, 'AId1')
+            endif
+            if GetUnitAbilityLevel(u, 'AIth') == 0 then
+                call UnitAddAbility(u, 'AIth')
+            endif
+            if GetUnitAbilityLevel(u, 'ANca') == 0 then
+                call UnitAddAbility(u, 'ANca')
+            endif
+            if GetUnitAbilityLevel(u, 'ANca') > 0 then
+                if GetUnitAbilityLevel(u, 'ANca') != 1 then
+                    call SetUnitAbilityLevel(u, 'ANca', 1)
+                endif
+                if GetUnitAbilityLevel(u, 'ACce') > 0 then
+                    call UnitRemoveAbility(u, 'ACce')
+                endif
+            endif
+        endif
+    elseif t == 'n606' then
+        // Campaign Voidwalker: player-only +2 attack.
+        if GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER and GetUnitAbilityLevel(u, 'AIth') == 0 then
+            call UnitAddAbility(u, 'AIth')
+        endif
+    elseif t == 'nfel' then
+        // Fel Stalker: player-only +3 attack.
+        if GetPlayerController(GetOwningPlayer(u)) == MAP_CONTROL_USER and GetUnitAbilityLevel(u, 'AIat') == 0 then
+            call UnitAddAbility(u, 'AIat')
+        endif
     elseif t == 'nba2' then
         if GetUnitAbilityLevel(u, 'AItf') == 0 then
             call UnitAddAbility(u, 'AItf')
@@ -3292,7 +3323,7 @@ function zzAIC_Init takes nothing returns nothing
     set zzAIC_HT = InitHashtable()
     set zzAIC_TypeHT = InitHashtable()
     // Round maps check the installed rules before accepting a match.
-    call SaveInteger(zzAIC_TypeHT, 0, -1, 11)
+    call SaveInteger(zzAIC_TypeHT, 0, -1, 13)
     set zzAIC_UserCount = zzAIC_CountUserPlayers()
     if zzAIC_UserCount > 1 then
         set zzAIC_Online = true
